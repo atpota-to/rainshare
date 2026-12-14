@@ -16,8 +16,8 @@
 //   MODE=dry                    the default: every run says what it would post and send, and
 //                               does neither. MODE=live posts and sends.
 //   RAINSHARE_BLUESKY_APP_PASSWORD   an app password for @rainshare.dev, with direct messages allowed
-//   SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY   the index (./index-db.js). Without them, each run
-//                               reads every repo instead.
+//   SUPABASE_URL, SUPABASE_SECRET_KEY   the index (./index-db.js); the legacy SUPABASE_SERVICE_ROLE_KEY
+//                               also works. Without them, each run reads every repo instead.
 //   RAINSHARE_SITE              where the site is, for links (https://rainshare.dev)
 //   PORT                        for GET /health, on 127.0.0.1 only (8792)
 //   SWEEP_MINUTES               15
@@ -52,7 +52,7 @@ const WATCH = [SEED, TAKE, DELIVERY, PREFERENCES];
 const log = (...a) => console.log(...a);
 const status = { ok: true, mode: config.mode, startedAt: new Date().toISOString(), jetstream: { connected: false, host: null }, lastEvent: null, lastRun: null, runs: 0 };
 const as = session(config.password);
-// The index (./index-db.js), from SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.
+// The index (./index-db.js), from SUPABASE_URL and SUPABASE_SECRET_KEY (or the legacy SUPABASE_SERVICE_ROLE_KEY).
 const db = indexDb();
 
 const counted = r => r?.error ? { error: r.error } : {

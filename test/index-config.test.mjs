@@ -6,8 +6,8 @@ import { loadConfig } from '../indexer/src/config.js';
 const env = { SUPABASE_URL: 'https://zdzjtziydmwkxbzlkwxv.supabase.co/', SUPABASE_SERVICE_ROLE_KEY: 'service-key' };
 
 test('without the Supabase URL and service key it refuses to start, saying which', () => {
-  assert.throws(() => loadConfig({}), /SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY/);
-  assert.throws(() => loadConfig({ SUPABASE_URL: env.SUPABASE_URL }), /SUPABASE_SERVICE_ROLE_KEY/);
+  assert.throws(() => loadConfig({}), /SUPABASE_URL and SUPABASE_SECRET_KEY/);
+  assert.throws(() => loadConfig({ SUPABASE_URL: env.SUPABASE_URL }), /SUPABASE_SECRET_KEY/);
   assert.throws(() => loadConfig({ SUPABASE_SERVICE_ROLE_KEY: 'k', SUPABASE_URL: '  ' }), /SUPABASE_URL/);
 });
 

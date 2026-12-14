@@ -67,7 +67,7 @@ export function createHandler({ fetch = globalThis.fetch, supabaseUrl, serviceKe
 
   // The ledger itself, through Supabase's own API, as the service role.
   const db = (path, init = {}) => fetch(`${supabaseUrl}/rest/v1/${path}`, { ...init, signal: AbortSignal.timeout(TIMEOUT),
-    headers: { apikey: serviceKey, authorization: `Bearer ${serviceKey}`, 'content-type': 'application/json', ...(init.headers || {}) } });
+    headers: { apikey: serviceKey, ...(serviceKey.startsWith('eyJ') ? { authorization: `Bearer ${serviceKey}` } : {}), 'content-type': 'application/json', ...(init.headers || {}) } });
 
   return async function handle(req){
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });

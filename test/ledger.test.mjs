@@ -22,7 +22,7 @@ function world(over = {}){
   w.fetch = async (input, init = {}) => {
     const u = new URL(String(input)); w.asked.push(`${init.method || 'GET'} ${u.origin}${u.pathname}`);
     if (u.origin === SB) {
-      assert.equal(init.headers.apikey, KEY); assert.equal(init.headers.authorization, 'Bearer ' + KEY);
+      assert.equal(init.headers.apikey, KEY); assert.equal(init.headers.authorization, undefined, 'a key that is not a legacy JWT never goes as Bearer');
       if ((init.method || 'GET') === 'GET') return json(w.rows.filter(r => 'eq.' + r.did === u.searchParams.get('did') && 'eq.' + r.policy_version === u.searchParams.get('policy_version')).map(() => ({ id: 'x' })));
       if (w.insert !== 201) return json({ message: 'no' }, w.insert);
       assert.equal(u.searchParams.get('on_conflict'), 'did,policy_version'); assert.match(init.headers.prefer, /ignore-duplicates/);

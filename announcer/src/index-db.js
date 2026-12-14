@@ -6,18 +6,18 @@
 // hundred requests. It's only used while it's fresh: the indexer's heartbeat a few minutes old at
 // most, and a first reconcile done. Otherwise a run reads the network, as it always has (reader
 // in ./posts.js), and says so.
-import { supabaseRest } from '../../indexer/src/supabase.js';
+import { serviceKeyOf, supabaseRest } from '../../indexer/src/supabase.js';
 
 /** How old the indexer's heartbeat may be for its records to be read in place of the network's. */
 export const FRESH = 5 * 60e3;
 
 /**
  * The index, through Supabase's REST API with the service key, or null when it isn't set up
- * (SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY):
+ * (SUPABASE_URL and SUPABASE_SECRET_KEY, or the legacy SUPABASE_SERVICE_ROLE_KEY):
  *   ready()                      { ok, why }: whether its records can be read in place of the network's
  *   list(collection)             every record of a collection, as ../../core/net.js listRecords has them
  */
-export function indexDb({ url = process.env.SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY, fetch = globalThis.fetch, clock = Date.now } = {}){
+export function indexDb({ url = process.env.SUPABASE_URL, key = serviceKeyOf(), fetch = globalThis.fetch, clock = Date.now } = {}){
   if (!url || !key) return null;
   const db = supabaseRest({ url, key, fetch });
   return {

@@ -85,11 +85,11 @@ set it up:
 
 # 2. The index's data folder, with the same Supabase values as the garden's index.
 mkdir -p /root/rainshare-index && chmod 700 /root/rainshare-index
-grep -E '^SUPABASE_(URL|SERVICE_ROLE_KEY)=' /root/atpotato-garden/.env > /root/rainshare-index/.env
+grep -E '^SUPABASE_(URL|SECRET_KEY|SERVICE_ROLE_KEY)=' /root/atpotato-garden/.env > /root/rainshare-index/.env
 chmod 600 /root/rainshare-index/.env
 
 # 3. The same two lines in the announcer's .env, so it can read the index.
-grep -E '^SUPABASE_(URL|SERVICE_ROLE_KEY)=' /root/atpotato-garden/.env >> /root/rainshare-announcer/.env
+grep -E '^SUPABASE_(URL|SECRET_KEY|SERVICE_ROLE_KEY)=' /root/atpotato-garden/.env >> /root/rainshare-announcer/.env
 
 # 4. Deploy: the first one installs and enables rainshare-index, and its first reconcile fills
 #    the index within a minute or so.
