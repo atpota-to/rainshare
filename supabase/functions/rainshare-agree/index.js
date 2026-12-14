@@ -4,4 +4,11 @@
 // CLI call it without a key.
 import { createHandler } from './handler.js';
 
-Deno.serve(createHandler({ supabaseUrl: Deno.env.get('SUPABASE_URL'), serviceKey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') }));
+// The key: the project's new default secret key (SUPABASE_SECRET_KEYS, which Supabase gives every
+// function), else the legacy SUPABASE_SERVICE_ROLE_KEY until Supabase retires it.
+function serviceKey(){
+  try { const k = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') || '{}').default; if (k) return k; } catch {}
+  return Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+}
+
+Deno.serve(createHandler({ supabaseUrl: Deno.env.get('SUPABASE_URL'), serviceKey: serviceKey() }));
