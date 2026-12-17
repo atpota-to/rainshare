@@ -9,6 +9,7 @@ import { brief } from '../core/brief.js';
 import { firstOf } from '../core/net.js';
 import { FOLLOW, tieOf } from '../core/ties.js';
 import { threads } from '../core/comments.js';
+import { archived } from '../core/archive.js';
 
 const PDS = 'https://pds.test';
 const people = { me: 'did:plc:me', alice: 'did:plc:alice', bob: 'did:plc:bob', carol: 'did:plc:carol', dave: 'did:plc:dave', eve: 'did:plc:eve' };
@@ -108,6 +109,30 @@ const titles = items => items.map(i => i.value.title).sort();
 test('signed out, only what is open to everyone shows', async () => {
   const { items } = await createSource().board();
   assert.deepEqual(titles(items), ['Dave, closed', 'Dave, for everyone', 'Eve, for everyone']);
+});
+
+test('the board reads the comments of whoever asked something that’s gone quiet, so it knows whether it’s archived', async () => {
+  const old = new Date(Date.now() - 20 * 864e5).toISOString(), D1 = `at://${people.dave}/${SEED}/d1`;
+  // Dave asked three weeks ago and Bob has turned in a pull request since. Eve's ask is new.
+  put(people.dave, SEED, 'd1', { ...sq('Dave, for everyone', 'anyone'), createdAt: old });
+  put(people.bob, DELIVERY, 'v1', { seed: { uri: D1 }, url: 'https://github.com/dave/app/pull/2', createdAt: old });
+  put(people.dave, COMMENT, 'k1', { seed: { uri: `at://${people.dave}/${SEED}/elsewhere` }, text: 'On another ask', createdAt: new Date().toISOString() });
+  let { items } = await createSource().board();
+  const d1 = () => items.find(i => i.uri === D1);
+  assert.equal(d1().askerSaid, null, 'nothing from Dave on it');
+  assert.equal(archived(d1()), true);
+  assert.equal(items.find(i => i.repo === people.eve).askerSaid, undefined, 'a new ask isn’t looked into');
+  assert.deepEqual(asked.filter(u => u.includes('listRecords') && u.includes(COMMENT)).map(u => new URL(u).searchParams.get('repo')), [people.dave], 'only Dave’s comments are read');
+  // He says something on it, and it's back.
+  put(people.dave, COMMENT, 'k2', { seed: { uri: D1 }, text: 'Looking at it this week', createdAt: new Date().toISOString() });
+  ({ items } = await createSource().board());
+  assert.equal(archived(d1()), false);
+  // If his comments can't be read, it isn't known, so it isn't archived.
+  const real = globalThis.fetch;
+  globalThis.fetch = (input, init) => String(input).includes(`collection=${encodeURIComponent(COMMENT)}`) ? Promise.resolve(json({ error: 'InternalServerError' }, 500)) : real(input, init);
+  try { ({ items } = await createSource().board()); } finally { globalThis.fetch = real; }
+  assert.equal(d1().askerSaid, undefined);
+  assert.equal(archived(d1()), false);
 });
 
 test('signed in, each audience is respected, and blocks hide people', async () => {

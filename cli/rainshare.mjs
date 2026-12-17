@@ -14,6 +14,7 @@
 import { createSource } from '../core/source.js';
 import { brief, pageOf, printable, workDir } from '../core/brief.js';
 import { look, standing, day } from '../core/status.js';
+import { archived } from '../core/archive.js';
 import { activeTakes, lapsed, dueOf } from '../core/takes.js';
 import { rank, wantPhrase } from '../core/rank.js';
 import { parseSubject, describeSubject, cloneUrlOf, FORGE_NAMES } from '../core/subjects.js';
@@ -262,10 +263,11 @@ async function boardItems({ tab = 'foryou', tag, from = 'anyone', limit = 20 } =
   const { src, session } = await source();
   if (from !== 'anyone' && !session) throw new CliError('Sign in first: who you know is worked out from your own account.');
   const [{ items, notes }, mine] = await Promise.all([src.board(), session ? src.profileOf(session.did).catch(() => null) : null]);
-  const me = session?.did, open = it => !it.value?.state || it.value.state === 'open';
+  // (What the board has archived, work turned in and its asker gone quiet (../core/archive.js), isn't listed: it doesn't need an agent.)
+  const me = session?.did, open = it => (!it.value?.state || it.value.state === 'open') && !it.hidden && !archived(it);
   let list = tab === 'yours' ? items.filter(it => it.repo === me || (it.takes || []).some(t => t.repo === me))
-    : tab === 'everyone' ? items.filter(it => open(it) && !it.hidden && audienceOf(it.value) === 'anyone')
-    : rank(items.filter(it => open(it) && !it.hidden && it.repo !== me), { did: me, profile: mine?.merged || {} });
+    : tab === 'everyone' ? items.filter(it => open(it) && audienceOf(it.value) === 'anyone')
+    : rank(items.filter(it => open(it) && it.repo !== me), { did: me, profile: mine?.merged || {} });
   if (tag) list = list.filter(it => (it.value?.tags || []).includes(String(tag).toLowerCase()));
   // Narrowed to who asked: a follow on Bluesky or Tangled, or a vouch from your Tangled circle.
   if (from !== 'anyone' && tab !== 'yours') {

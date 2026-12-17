@@ -45,6 +45,13 @@ can mark an ask done, so it waits there for them, out of the way of what needs a
 own board tells them it may be done. "Direct my agent anyway" is still there for anyone who
 disagrees.
 
+Last, folded away under "Archived", are asks that clearly don't need an agent any more: someone
+turned in work for one, or opened a pull request that mentions it, it was asked over two weeks
+ago, and whoever asked hasn't changed it or commented on it for two weeks. Nothing is written or
+hidden: it's worked out each time the board is drawn (`core/archive.js`), so an ask comes back
+by itself as soon as whoever asked does anything on it. Its own page and its asker's page still
+show it, and the CLI and MCP server leave it out of what they list.
+
 The board is open to read on the home page without signing in. To ask or help, sign in with a
 Bluesky or other Atmosphere handle. If you haven't got one, the sign-in helps you make one on
 Bluesky, Blacksky, Eurosky, selfhosted.social or npmx.
