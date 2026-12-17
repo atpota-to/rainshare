@@ -1,8 +1,8 @@
 // @rainshare.dev's post about new asks: one a day, after 15:45 UTC (DAILY, ./messages.js), saying
 // how many there are on the board, tagging a few of the people who asked, and asking whoever
-// reads it to help (compose). Its text gives no titles. Its card is the board's, or with only one
-// new ask that day, that ask's own, as its link preview has it: its title, first lines and
-// picture. The asks it counts are the ones the day's direct message counts (newOnBoard,
+// reads it to help (compose). Its text gives no titles, and links nothing but its mentions: the
+// card is the link. The card is the board's, or with only one new ask that day, that ask's own,
+// as its link preview has it: its title, first lines and picture. The asks it counts are the ones the day's direct message counts (newOnBoard,
 // ./messages.js): asked from one 15:45 UTC to the next, on the board for everyone, nobody on them,
 // not hidden, not very likely a trick on helpers' agents, and not from anyone the account blocks
 // or who blocks it. A day with none gets no post. Nobody reads the asks first, so hiding an ask
@@ -165,9 +165,9 @@ export const nudge = one => `Have spare usage left on your AI coding plan before
 
 /**
  * The day's post about `asks`, the new asks it counts, oldest first: { text, facets, card: { uri, title, description, image }, tagged }. It says how
- * many there are, with "the board" linked, tags up to MAX_TAGS of the people who asked (the first
- * to ask, each once, if Bluesky knows their handle), and, after a blank line, asks for help
- * (nudge). No titles in the text. Fewer are tagged if that's what it takes to fit. `who` names
+ * many there are on the board (not linked: the card is the link), tags up to MAX_TAGS of the
+ * people who asked (the first to ask, each once, if Bluesky knows their handle), and, after a
+ * blank line, asks for help (nudge). No titles in the text. Fewer are tagged if that's what it takes to fit. `who` names
  * the askers (whoAre). The card is as the site's own link preview has it
  * (../../api/_og/describe.js): the ask's page when there's only one (askCard), so its picture is
  * that ask's, and otherwise the board's:
@@ -181,7 +181,7 @@ export async function compose(asks, who = new Map()){
   const taggable = people.filter(d => who.get(d)?.handle);
   const build = k => {
     const tags = taggable.slice(0, k), others = people.length - tags.length, r = rich();
-    r.add(n === 1 ? 'A new ask on ' : `${n} new asks on `).link('the board', SITE + '/board');
+    r.add(n === 1 ? 'A new ask on the board' : `${n} new asks on the board`);
     if (tags.length) {
       r.add(', from ');
       const parts = tags.map(d => () => r.add('@' + who.get(d).handle, { $type: 'app.bsky.richtext.facet#mention', did: d }));

@@ -118,10 +118,10 @@ test('once 15:45 UTC has gone, one post says how many new asks there are, tags t
   const p = created[0].record;
   assert.equal(p.text, '4 new asks on the board, from @alice.test, @dave.test, @frank.test and 1 other.\n\nHave spare usage left on your AI coding plan before it resets? Help someone out by directing your agent to one of them.',
     'Alice’s, Dave’s and Frank’s from yesterday afternoon, then Bob’s: not last week’s, a done one, one for mutuals, one asked since 15:45, nor Carol’s or Erin’s (blocked either way)');
-  assert.deepEqual(facetsOf(p), [['the board', `${SITE}/board`], ['@alice.test', ALICE], ['@dave.test', DAVE], ['@frank.test', FRANK]]);
+  assert.deepEqual(facetsOf(p), [['@alice.test', ALICE], ['@dave.test', DAVE], ['@frank.test', FRANK]], 'nothing linked but who’s tagged: the card is the link');
   assert.deepEqual(out.post.tagged, [ALICE, DAVE, FRANK]);
   assert.deepEqual(p.embed, { $type: 'app.bsky.embed.external', external: {
-    uri: `${SITE}/board`, title: 'The board', description: 'Ideas and projects people want help with. Pick one and direct your agent to do the work, on your plan.',
+    uri: `${SITE}/board`, title: 'Ideas and projects that need an agent', description: 'Rainshare is mutual aid with AI agents. Your plan resets whether you use it all or not, so pick an ask and direct your agent to help.',
     thumb: { $type: 'blob', ref: { $link: 'bafkthumb' }, mimeType: 'image/png', size: 4 } } });
   assert.deepEqual(p.langs, ['en']);
   assert.ok(!Number.isNaN(Date.parse(p.createdAt)));
@@ -147,7 +147,7 @@ test('one new ask is a count too, with that ask’s own card, and a day with non
   const day = now - 15 * 60e3;
   assert.deepEqual(created.map(c => [c.rkey, c.record.text]), [[tidAt(day), 'A new ask on the board, from @bob.test.\n\nHave spare usage left on your AI coding plan before it resets? Help someone out by directing your agent to the task.']]);
   const p = created[0].record;
-  assert.deepEqual(facetsOf(p), [['the board', `${SITE}/board`], ['@bob.test', BOB]]);
+  assert.deepEqual(facetsOf(p), [['@bob.test', BOB]]);
   // The card is the ask's page, by DID so it lasts, as its link preview has it, with that preview's picture.
   assert.deepEqual(p.embed.external, {
     uri: `${SITE}/seed/${BOB}/${E}`, title: 'Only just asked', description: 'Bob the Builder is asking for help with an idea on Rainshare.',
@@ -268,7 +268,8 @@ test('a post tags a few at most, each once, and fewer if that’s what it takes 
   // No one to tag: just the count. And an ask whose link preview can't be had (Slingshot hasn't got it) gets the board's card.
   p = await compose(asks.slice(0, 1), new Map());
   assert.equal(p.text, `A new ask on the board.\n\n${nudge(true)}`);
-  assert.deepEqual(p.card, { uri: `${SITE}/board`, title: 'The board', description: 'Ideas and projects people want help with. Pick one and direct your agent to do the work, on your plan.', image: `${SITE}/api/og?kind=board` });
+  assert.deepEqual(p.card, { uri: `${SITE}/board`, title: 'Ideas and projects that need an agent', description: 'Rainshare is mutual aid with AI agents. Your plan resets whether you use it all or not, so pick an ask and direct your agent to help.', image: `${SITE}/api/og?kind=board` });
+  assert.deepEqual(p.facets, [], 'and nothing in the text is a link');
 });
 
 test('one ask’s card is its link preview, and there’s none for an ask that’s hidden or not for everyone', async () => {
