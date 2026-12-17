@@ -1,11 +1,13 @@
 // @rainshare.dev's post about new asks: one a day, after 15:45 UTC (DAILY, ./messages.js), saying
 // how many there are on the board, tagging a few of the people who asked, and asking whoever
-// reads it to help, with a card for the board (compose). No titles. The asks it counts are the
-// ones the day's direct message counts (newOnBoard, ./messages.js): asked from one 15:45 UTC to
-// the next, on the board for everyone, nobody on them, not hidden, not very likely a trick on
-// helpers' agents, and not from anyone the account blocks or who blocks it. A day with none gets
-// no post. Nobody reads the asks first, so hiding an ask (or its asker) on the moderation page
-// takes down a post that tagged them, and the next post for that day leaves them out.
+// reads it to help (compose). Its text gives no titles. Its card is the board's, or with only one
+// new ask that day, that ask's own, as its link preview has it: its title, first lines and
+// picture. The asks it counts are the ones the day's direct message counts (newOnBoard,
+// ./messages.js): asked from one 15:45 UTC to the next, on the board for everyone, nobody on them,
+// not hidden, not very likely a trick on helpers' agents, and not from anyone the account blocks
+// or who blocks it. A day with none gets no post. Nobody reads the asks first, so hiding an ask
+// (or its asker) on the moderation page takes down a post that tagged them or has its card, and
+// the next post for that day leaves them out.
 //
 // The announcer service runs it (./index.js, on the droplet: see ../README.md) whenever something
 // happens on the board, and `npm run announce` runs it by hand. Without
@@ -24,7 +26,7 @@ import { SEED, TAKE, DELIVERY, PROFILE, SITE, MODERATION, MODERATOR, audienceOf 
 import * as net from '../../core/net.js';
 import { progressOf } from '../../core/words.js';
 import { decisionsFrom, hiddenBy } from '../../core/moderation.js';
-import { isDid } from '../../core/net.js';
+import { isDid, parseUri } from '../../core/net.js';
 import { concerns, alarming } from '../../core/scan.js';
 import { clean, describe } from '../../api/_og/describe.js';
 import { OWNER } from '../../lexicons/compat.mjs';
@@ -158,17 +160,20 @@ export function timeOfTid(rkey){
 export const MAX_TAGS = 3;
 const MAX_GRAPHEMES = 300, MAX_BYTES = 3000;
 const fits = t => graphemes(t).length <= MAX_GRAPHEMES && bytes(t) <= MAX_BYTES;
-/** What the post asks of whoever reads it, on the line after the count, given whether there's one ask. */
+/** What the post asks of whoever reads it, a paragraph after the count, given whether there's one ask. */
 export const nudge = one => `Have spare usage left on your AI coding plan before it resets? Help someone out by directing your agent to ${one ? 'the task' : 'one of them'}.`;
 
 /**
  * The day's post about `asks`, the new asks it counts, oldest first: { text, facets, card: { uri, title, description, image }, tagged }. It says how
  * many there are, with "the board" linked, tags up to MAX_TAGS of the people who asked (the first
- * to ask, each once, if Bluesky knows their handle), and asks for help (nudge). No titles. Fewer
- * are tagged if that's what it takes to fit. `who` names the askers (whoAre). The card is the
- * board's, as the site's own link preview has it (../../api/_og/describe.js):
+ * to ask, each once, if Bluesky knows their handle), and, after a blank line, asks for help
+ * (nudge). No titles in the text. Fewer are tagged if that's what it takes to fit. `who` names
+ * the askers (whoAre). The card is as the site's own link preview has it
+ * (../../api/_og/describe.js): the ask's page when there's only one (askCard), so its picture is
+ * that ask's, and otherwise the board's:
  *
  *   5 new asks on the board, from @alice.example, @bob.example, @kai.example and 2 others.
+ *
  *   Have spare usage left on your AI coding plan before it resets? Help someone out by directing your agent to one of them.
  */
 export async function compose(asks, who = new Map()){
@@ -183,25 +188,45 @@ export async function compose(asks, who = new Map()){
       if (others) parts.push(() => r.add(`${others} ${others === 1 ? 'other' : 'others'}`));
       parts.forEach((part, i) => { if (i) r.add(i === parts.length - 1 ? ' and ' : ', '); part(); });
     }
-    r.add('.\n' + nudge(n === 1));
+    r.add('.\n\n' + nudge(n === 1));
     return { ...r.build(), tagged: tags };
   };
   let made = build(0);
   for (let k = Math.min(MAX_TAGS, taggable.length); k > 0; k--) { const b = build(k); if (fits(b.text)) { made = b; break; } }
+  return { ...made, card: (n === 1 && await askCard(asks[0])) || await boardCard() };
+}
+const boardCard = async () => {
   const page = await describe({ kind: 'board' });
-  return { ...made, card: { uri: SITE + '/board', title: page.heading, description: page.description, image: SITE + page.image } };
+  return { uri: SITE + '/board', title: page.heading, description: page.description, image: SITE + page.image };
+};
+/**
+ * The card for one ask: its page's link preview (its title, first lines, and the picture with who
+ * asked), at an address by DID, so it still works if they change handle. Null if the preview
+ * can't be had (the board's card goes instead), as it can't for an ask that's hidden.
+ */
+export async function askCard(s){
+  const at = parseUri(s?.uri);
+  if (!at || !isDid(at.repo)) return null;
+  const page = await describe({ kind: 'seed', who: at.repo, rkey: at.rkey });
+  return page.kind === 'seed' ? { uri: `${SITE}/seed/${at.repo}/${at.rkey}`, title: page.heading, description: page.description, image: SITE + page.image } : null;
 }
 /**
- * The account's posts for a day that tag someone who's been hidden since, or whose asks that day
- * all have: [{ rkey, ask }], `ask` being what's hidden (an ask, or their account). Only a day's
- * post as announce() makes it: its record key is its day's 15:45 UTC, and its card is the board's.
- * Taken down, it's made again without them if it's still that day.
+ * The account's posts for a day whose card is an ask that's been hidden since (or whose asker
+ * has), or that tag someone who's been hidden since, or whose asks that day all have:
+ * [{ rkey, ask }], `ask` being what's hidden (an ask, or their account). Only a day's post as
+ * announce() makes it: its record key is its day's 15:45 UTC, and its card is the board's or an
+ * ask's. Taken down, it's made again without them if it's still that day.
  */
 export function taggedHidden(posts, { seeds = [], hidden }){
   if (!hidden?.size) return [];
   return (posts || []).flatMap(p => {
-    const at = timeOfTid(p?.rkey), v = p?.value;
-    if (!Number.isFinite(at) || p.rkey !== tidAt(boundary(at, true)) || !/\/board\/?$/.test(String(v?.embed?.external?.uri || ''))) return [];
+    const at = timeOfTid(p?.rkey), v = p?.value, card = String(v?.embed?.external?.uri || ''), one = askAt(card)?.split(' ');
+    if (!Number.isFinite(at) || p.rkey !== tidAt(boundary(at, true)) || !(one || /\/board\/?$/.test(card))) return [];
+    // A card for one ask shows it, so it comes down if that ask is hidden, whoever the post tags.
+    if (one && isDid(one[0])) {
+      const ask = `at://${one[0]}/${SEED}/${one[1]}`;
+      if (hiddenBy(hidden, ask, one[0])) return [{ rkey: p.rkey, ask: hidden.has(ask) ? ask : 'at://' + one[0] }];
+    }
     for (const did of (v.facets || []).flatMap(f => f?.features || []).filter(x => x?.$type === 'app.bsky.richtext.facet#mention' && isDid(x.did)).map(x => x.did)) {
       if (hiddenBy(hidden, null, did)) return [{ rkey: p.rkey, ask: 'at://' + did }];
       // Their asks from that day that it could have counted (not one for mutuals, say, nor one that's closed).
@@ -315,7 +340,7 @@ export async function announce({ post = true, password = process.env.RAINSHARE_B
   const when = new Date(day).toISOString().slice(0, 10);
   log(up ? `The post for ${when} is up already.` : count ? `${count} new ${count === 1 ? 'ask' : 'asks'} on the board for ${when}.` : `No new asks on the board for ${when}, so no post.`);
   if (!post) {
-    if (p) log(`\nWould post, for ${when}:\n  ${p.text.replace(/\n/g, '\n  ')}\n  [${p.card.title}](${p.card.uri})`);
+    if (p) log(`\nWould post, for ${when}:\n${p.text.split('\n').map(l => l && '  ' + l).join('\n')}\n  [${p.card.title}](${p.card.uri})`);
     for (const d of down) log(`Would take down ${d.uri}: ${d.ask} is hidden.`);
     return result();
   }

@@ -189,8 +189,11 @@ test('the Privacy Policy says what the index keeps, who can read it, and when a 
   assert.doesNotMatch(all, /holds a note for each ask|review notes?\b|may pass it on/);
   assert.match(sends, /We kept the reviewer’s answers in a note for each ask in our database, and those notes are deleted/);
   assert.match(sends, /Once a day, after 15:45 UTC, @rainshare\.dev posts on Bluesky how many new asks there are on the board/);
-  assert.match(sends, /mentions up to three of the people who asked, the first to ask that day, so they hear about it\. It gives no ask’s title\. Nobody on our side reads the asks before they’re counted/);
-  assert.match(sends, /If we hide your ask, or your account, after a post mentioned you, the server deletes the post and, if it’s still that day, posts it again without you/);
+  assert.match(sends, /mentions up to three of the people who asked, the first to ask that day, so they hear about it\. Its words give no ask’s title\./);
+  // With only one new ask, the post's card is that ask's link preview (askCard in announcer/src/posts.js), and the policy says what that shows.
+  assert.ok(readFileSync(new URL('../announcer/src/posts.js', import.meta.url), 'utf8').includes("describe({ kind: 'seed'"), 'one ask’s card is its link preview');
+  assert.match(sends, /On a day with only one new ask, the post’s card is that ask’s link preview \(see “Link previews”\): its title, its first lines, and its picture, which has your name and profile picture on it\. On other days the card is the board’s\. Nobody on our side reads the asks before they’re counted/);
+  assert.match(sends, /If we hide your ask, or your account, after a post mentioned you or showed your ask, the server deletes the post and, if it’s still that day, posts it again without you\. A post is a record in our account, not yours, so it stays up when you close or delete the ask/);
   assert.match(sends, /to stay out of these posts, block @rainshare\.dev on Bluesky before you ask/);
   assert.match(sends, /We don’t count anything we’ve hidden, any ask our checks find very likely to be a trick, or any ask from an account that blocks @rainshare\.dev or that it blocks/);
   assert.match(sends, /Once a day, it can tell you how many new asks are on the board: only the number, with no titles or names/);
