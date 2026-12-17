@@ -17,6 +17,7 @@ import { completeTangled, tangledRepos, tangledIssues, knotlessRepos, knotlessIs
 import { talksOn, fromForge } from './comments.js';
 import { wateredBy, budsOf, onRepo } from './garden.js';
 import { activityOf } from './activity.js';
+import { mayBeQuiet, lastSaid } from './archive.js';
 import { forgeIssue, forgeComment, forgePull, pullChoices, FORGE_SAID } from './forgewrite.js';
 import { circleOf, vouchFor, unvouch, evidenceFor, vouchesBy } from './vouch.js';
 import { tangledFollowsOf, followsOnTangled, knownFollowers } from './ties.js';
@@ -114,6 +115,8 @@ export function createSource({ agent = null, spaces = null, groups = null } = {}
     const recs = await net.pool(refs, 6, r => net.getRecordOrNull(r.repo, collection, r.rkey).catch(() => null));
     return recs.filter(r => r?.value?.seed?.uri === uri);
   }).then(list => layered(collection, list), () => everyone(collection));
+  // Someone's own comments, newest first: the last hundred, which covers the last two weeks of anyone's.
+  const commentsBy = did => memo(`by:${COMMENT}:${did}`, () => net.listRecords(did, COMMENT, { pages: 1 })).then(list => layered(COMMENT, list));
   const people = dids => net.profiles(dids);
   // (A Rainshare profile Rainshare has hidden, a name or a bio that's abuse, is shown to nobody
   // but its owner: everyone else sees them as Bluesky has them.)
@@ -224,11 +227,16 @@ export function createSource({ agent = null, spaces = null, groups = null } = {}
       visible.push({ ...r, space: null, group: null, closeness: closeness({ viewer, author: r.repo, rel }), rel, hidden });
     }
     attach(visible, takes, deliveries, blocked, null, mod);
-    // How you know each person who asked, read while their profiles are.
-    const tied = viewer ? tiesOf(visible.map(v => v.repo)).catch(() => new Map()) : null;
+    // How you know each person who asked, read while their profiles are. So are the comments of
+    // anyone with an ask that's been quiet for two weeks, to know whether they've said anything on
+    // it since (askerSaid: when they last did, or null): an ask with work turned in that they've
+    // left alone is archived (./archive.js). If theirs can't be read, it isn't known, and stays out.
+    const tied = viewer ? tiesOf(visible.map(v => v.repo)).catch(() => new Map()) : null, now = Date.now();
     await Promise.all([...new Set(visible.map(v => v.repo))].map(async d => {
-      const p = await publicProfile(d).catch(() => null);
-      visible.filter(v => v.repo === d).forEach(v => { v.profile = p?.value || null; });
+      const theirs = visible.filter(v => v.repo === d), quiet = theirs.filter(v => mayBeQuiet(v, { now }));
+      const [p, said] = await Promise.all([publicProfile(d).catch(() => null), quiet.length ? commentsBy(d).catch(() => null) : null]);
+      theirs.forEach(v => { v.profile = p?.value || null; });
+      if (said) for (const v of quiet) v.askerSaid = lastSaid(said, d, v.uri);
     }));
 
     // Private: each of your groups with a Rainshare space.

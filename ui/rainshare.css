@@ -130,6 +130,10 @@
 .rs-board-settled .rs-board-done-head .rs-life{color:var(--rs-down)}
 .rs-state.rs-settled{font-size:13px;color:var(--rs-down)}
 .rs-state.rs-settled .rs-i{width:15px;height:15px}
+/* last, what's archived: folded away under a button, its cards' line quiet */
+.rs-board-archived .rs-board-done-head .rs-i{width:20px;height:20px;color:var(--rs-muted)}
+.rs-state.rs-archived{font-size:13px;color:var(--rs-muted)}
+.rs-state.rs-archived .rs-i{width:15px;height:15px}
 /* a part of a panel that's drawn again on its own (the forge answered), laid out as if it weren't wrapped */
 .rs-slot{display:contents}
 .rs-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px;min-width:0}

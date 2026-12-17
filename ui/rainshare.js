@@ -33,6 +33,7 @@
 import { SEED, PROFILE, STAGE, HANDLE, SITE, FEATURES, TAKE_DAYS, TAKE_DAYS_DEFAULT, ROUTES, PLANS, UNPAID, plansIn, typedPlan, HARNESSES, MODELS, RUNS_ON, FORECAST, CIRCUMSTANCES, PRIORITIES, VALUES, NOTIFY, ASK_KINDS, ASKS_FROM, messagesOf, labelOf, modelName, githubLogin } from '../core/ns.js';
 import { describeSubject, safeHttp, pullState, forkOf, linkedPulls, pullKey, FORGE_NAMES } from '../core/subjects.js';
 import { look, carry, standing, notesOf } from '../core/status.js';
+import { archived, askerLast } from '../core/archive.js';
 import { newRepoPlaces, placesFor } from '../core/forges.js';
 import { writableForge, pickSource, pullText, FORGE_SAID } from '../core/forgewrite.js';
 import { wordOn, wordText } from '../core/vouch.js';
@@ -203,6 +204,9 @@ export function createRainshare({ root, base = '/', host }){
   const mySetup = () => S.mine?.merged?.setups?.[0] || null;
   // Where a seed stands for whoever's looking (../core/status.js), and the brief made for them.
   const stand = it => standing(it, { viewer: viewer(), asker: firstName(it.author) });
+  // Whether the board has put it away, under "Archived" (../core/archive.js), and since when whoever asked has left it.
+  const shelved = it => isOpen(it) && !it.hidden && archived(it);
+  const quietSince = it => { const t = askerLast(it); return Number.isFinite(t) ? shortDay(new Date(t).toISOString()) : ''; };
   // Your GitHub username, from your settings: the Claude app opens your fork, the prompt names it,
   // and the pull requests you open are spotted for you to turn in.
   const myGithub = () => githubLogin(S.prefs?.github);
@@ -355,7 +359,8 @@ export function createRainshare({ root, base = '/', host }){
         if ((S.view === 'board' || S.view === 'person' || S.view === 'admin') && (S.error || erred || boardSig(S.board) !== was)) render();
         // The host hears what's open on the board (null if it couldn't be read): rainshare.dev's
         // landing points down to it with the faces of whoever's asking.
-        host.onBoard?.(S.board ? boardItems() : null);
+        // (Not what's archived: it doesn't need anyone.)
+        host.onBoard?.(S.board ? boardItems().filter(it => !shelved(it)) : null);
         // And the bell in its bar hears what's happened, from the same reads.
         tellNotices(); loadTalk();
       });
@@ -850,6 +855,7 @@ export function createRainshare({ root, base = '/', host }){
     else if (!isOpen(it)) line = done ? '' : `<span class="rs-state${sq.state === 'sprouted' ? ' rs-ok' : ''}">${sq.state === 'sprouted' ? lifeIco('sprouted') : ''}${esc(stateText(sq))}</span>`;
     // (Yours, with something turned in: it's waiting on you to look, and that's said.)
     else if (mine) line = pr.key === 'turned-in' ? '<span class="rs-yours-wait">Yours: waiting for you</span>' : st?.settled ? '<span class="rs-yours-wait">Yours: may be done</span>' : '<span>Yours</span>';
+    else if (shelved(it)) line = `<span class="rs-state rs-archived">${ico('archive')}${esc(`Nothing from ${firstName(p)} since ${quietSince(it)}`)}</span>`;
     else if (st?.settled) line = `<span class="rs-state rs-settled">${ico('check')}${esc(settledText(it, st))}</span>`;
     else if (FEATURES.fit && it.fit) line = `${drops(it.fit.level)}<span class="rs-fit-l">${esc(it.fit.label)}</span>`;
     const who = pr.helpers.filter(h => pr.key === 'done' ? h.didIt : pr.key === 'turned-in' ? h.turnedIn : true).slice(0, 3);
@@ -1040,15 +1046,19 @@ export function createRainshare({ root, base = '/', host }){
   function lookBoard(){
     // (A board drawn out of sight, behind another page, waits until it's on screen.)
     if (!S.board || S.source?.demo || root.closest('[hidden]')) return;
-    for (const it of boardOrdered().items) if (lookable(it) && !lookedLately(recall(it))) lookAt(it.uri);
+    // (Not what's archived already: the forge has nothing to say that would bring it back, and
+    // GitHub only answers so many questions an hour. Picked, one is looked at all the same.)
+    for (const it of boardOrdered().items) if (lookable(it) && !shelved(it) && !lookedLately(recall(it))) lookAt(it.uri);
   }
-  // Which asks are probably done (open, but a pull request for each was merged or its issue was
-  // closed), as the board was last drawn with them, and as they are now.
+  // Which asks are archived, and which probably done (open, but a pull request for each was merged
+  // or its issue was closed), as the board was last drawn with them, and as they are now.
   let settledDrawn = '';
-  const settledNow = () => S.board ? boardOrdered().items.filter(it => stand(it).settled).map(it => it.uri).sort().join(' ') : '';
+  const placed = items => items.map(it => shelved(it) ? 'archived:' + it.uri : stand(it).settled ? 'settled:' + it.uri : '').filter(Boolean).sort().join(' ');
+  const settledNow = () => S.board ? placed(boardOrdered().items) : '';
   // Once the forge answers, it shows where the ask is: beside the list if it's the one picked, in
-  // the note about your own asks, and, if it moved the ask in or out of what's probably done, in
-  // the board itself, drawn again a moment later (once, for all that answered by then).
+  // the note about your own asks, and, if it moved the ask in or out of what's probably done or
+  // archived (a pull request that mentions it can archive it), in the board itself, drawn again a
+  // moment later (once, for all that answered by then).
   let redrawing = 0;
   function heard(it){
     if (S.view !== 'board' || !it) return;
@@ -1119,14 +1129,18 @@ export function createRainshare({ root, base = '/', host }){
     // (On it: turning it in is a short dialog too. Once it's turned in, what's next is on its page.)
     else if (myTake(it)) buttons = (it.deliveries || []).some(x => x.repo === viewer()) ? a(page, 'See where it stands', 'rs-btn rs-quiet')
       : `<button class="rs-btn rs-primary" type="button" data-rs-turnin="${esc(it.uri)}">${ico(describeSubject(sq.subject) ? 'pull' : 'link')}Turn it in</button>`;
-    // (Probably done already: the way to go ahead is still there, but it isn't the one that stands out.)
-    else buttons = stand(it).settled ? `<button class="rs-btn rs-quiet" type="button" data-rs-take="${esc(it.uri)}">${ico('drop')}Direct my agent anyway</button>${shareBtn(it)}`
+    // (Probably done already, or archived: the way to go ahead is still there, but it isn't the one that stands out.)
+    else buttons = stand(it).settled || shelved(it) ? `<button class="rs-btn rs-quiet" type="button" data-rs-take="${esc(it.uri)}">${ico('drop')}Direct my agent anyway</button>${shareBtn(it)}`
       : `<button class="rs-btn rs-primary" type="button" data-rs-take="${esc(it.uri)}">${ico('drop')}Direct my agent</button>${shareBtn(it)}`;
     const hint = open && !mine && signedIn() && !myTake(it) ? sendHint(it) : '';
     const st = open && !mine && !myTake(it) ? stand(it) : null;
     // Yours, and something's come of it (work turned in, a pull request merged, the issue closed): what to do next, which is done on its page.
     const next = open && mine ? stand(it).planter : null;
     const nextNote = next?.text ? `<p class="rs-note rs-on">${lifeIco('up')}<span>${esc(next.text)}</span></p>` : '';
+    // Archived: why, and for whoever asked, how it comes back.
+    const shelfNote = !shelved(it) ? '' : `<p class="rs-note">${ico('archive')}<span>${esc(mine
+      ? `It’s archived: there’s work for it, and you haven’t changed it or commented on it since ${quietSince(it)}, so it’s off the board’s open list. Change it or comment on it to bring it back, or mark it done if the work did the job.`
+      : `It’s archived: there’s already work for it, and ${firstName(p)} hasn’t changed it or commented on it since ${quietSince(it)}. It comes back to the open list if they do.`)}</span></p>`;
     // Who asked: their name, and under it how you know them and when, beside the ways to its page and out.
     const by = `<span class="rs-detail-by"><span class="rs-detail-name"><b>${esc(mine ? 'You' : nameOf(p))}</b>${hat(it.repo)}</span><small>${rel ? (it.space ? ico('lock') : '') + esc(rel) + ' · ' : ''}<span>${esc(ago(sq.createdAt))}</span></small></span>`;
     return `<article class="rs-detail">
@@ -1143,7 +1157,7 @@ export function createRainshare({ root, base = '/', host }){
         signedIn() && !mine ? ['You and them', tiesList(it.repo, it.ties, p)] : null
       ].filter(Boolean))}
       ${open ? cautionNote(it) : ''}
-      <div class="rs-slot" data-rs-acts="${esc(it.uri)}">${heedNote(it, st)}${nextNote}<div class="rs-row rs-detail-actions">${buttons}</div>${hint}</div>
+      <div class="rs-slot" data-rs-acts="${esc(it.uri)}">${shelfNote}${heedNote(it, st)}${nextNote}<div class="rs-row rs-detail-actions">${buttons}</div>${hint}</div>
     </article>`;
   }
   // Over the list, one note at a time, the one that matters most: work waiting on you, then a pull
@@ -1177,6 +1191,20 @@ export function createRainshare({ root, base = '/', host }){
         <ul class="rs-list" aria-label="Probably done">${all.map(it => card(it)).join('')}</ul>
       </section>`;
   }
+  // Last, folded away: asks that are archived (../core/archive.js). Someone has done the work for
+  // each, and whoever asked hasn't been near it for two weeks, so they clearly don't need an agent.
+  // They're here rather than gone, and come back by themselves when whoever asked does anything.
+  // (Narrowed to who asked, as the rest is.)
+  function archivedSection(all){
+    if (!all.length) return '';
+    const h = underLanding() && host.brand === 'rainshare' ? 'h3' : 'h2';
+    return `<section class="rs-board-done rs-board-archived" aria-labelledby="rsArchivedH">
+        <div class="rs-board-done-head"><${h} id="rsArchivedH">${ico('archive')}Archived <span>${all.length}</span></${h}>
+          <p>Someone turned in work for each of these, or opened a pull request that mentions it, and whoever asked hasn’t changed it or commented on it for over two weeks. Each comes back if they do.</p></div>
+        ${S.open.archived ? `<ul class="rs-list" aria-label="Archived">${all.map(it => card(it)).join('')}</ul>` : ''}
+        <button class="rs-link rs-board-done-more" type="button" data-rs-act="archived-more" aria-expanded="${!!S.open.archived}">${S.open.archived ? 'Hide ' : 'Show '}${all.length === 1 ? 'it' : 'them'}</button>
+      </section>`;
+  }
   function doneSection(all, shown){
     if (!all.length) return '';
     // (A level under the board's own heading, which is an h2 under the landing.)
@@ -1191,12 +1219,14 @@ export function createRainshare({ root, base = '/', host }){
   function renderBoard(){
     lookBoard();
     const ord = S.board ? boardOrdered() : { items: [], fresh: 0 }, open = ord.items;
-    // (What's probably done has a section of its own, so it isn't counted or shown with what's open.)
-    const settledAll = open.filter(it => stand(it).settled), settled = narrowFrom(settledAll);
-    const all = open.filter(it => !settledAll.includes(it)), byFrom = narrowFrom(all), items = narrowShow(byFrom);
-    settledDrawn = settledAll.map(it => it.uri).sort().join(' ');
+    // (What's archived, and what's probably done, have sections of their own, so they aren't
+    // counted or shown with what's open.)
+    const archivedAll = open.filter(shelved), shelf = narrowFrom(archivedAll);
+    const settledAll = open.filter(it => !archivedAll.includes(it) && stand(it).settled), settled = narrowFrom(settledAll);
+    const all = open.filter(it => !archivedAll.includes(it) && !settledAll.includes(it)), byFrom = narrowFrom(all), items = narrowShow(byFrom);
+    settledDrawn = placed(open);
     const doneAll = doneOnBoard(), done = S.open.done ? doneAll : doneAll.slice(0, DONE_FEW);
-    S.shown = [...items, ...settled, ...done];
+    S.shown = [...items, ...settled, ...done, ...(S.open.archived ? shelf : [])];
     markBoardSeen(open);
     // What's new is at the top (unless it's sorted by what's waiting longest), over a dashed
     // rule, with what was here when you last looked under it.
@@ -1243,6 +1273,7 @@ export function createRainshare({ root, base = '/', host }){
               ${items.length ? `<ul class="rs-list" aria-label="Ideas and projects">${spare ? spareCard(true) : ''}${cards}</ul>` : openEmpty()}
               ${settledSection(settled)}
               ${doneSection(doneAll, done)}
+              ${archivedSection(shelf)}
             </div>
             <div class="rs-scrim" data-rs-close-sheet aria-hidden="true"></div>
             <aside class="rs-side" aria-label="The one you picked">${sel ? detail(sel) : ''}</aside>
@@ -2524,6 +2555,7 @@ export function createRainshare({ root, base = '/', host }){
       if (name === 'filters') { const was = snapshot(root); S.open.filters = !S.open.filters; S.open.sort = false; render(); settle(root, was); root.querySelector('[data-rs-act="filters"]')?.focus(); return; }
       if (name === 'sorts') { const was = snapshot(root); S.open.sort = !S.open.sort; S.open.filters = false; render(); settle(root, was); root.querySelector('[data-rs-act="sorts"]')?.focus(); return; }
       // (Showing more, you stay where you were; showing fewer, the button comes up with the end of the list, and you with it.)
+      if (name === 'archived-more') { const was = snapshot(root); S.open.archived = !S.open.archived; render(); settle(root, was); root.querySelector('[data-rs-act="archived-more"]')?.focus({ preventScroll: !!S.open.archived }); return; }
       if (name === 'done-more') { const was = snapshot(root); S.open.done = !S.open.done; render(); settle(root, was); root.querySelector('[data-rs-act="done-more"]')?.focus({ preventScroll: !!S.open.done }); return; }
       if (name === 'exit-demo') return host.onExitDemo?.();
       if (name === 'feedback-again') return fb.again();

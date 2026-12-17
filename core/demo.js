@@ -84,6 +84,13 @@ const SEEDS = [
     title: 'Bookmarks we can print from our reading list',
     spec: 'I’m not going to build this, but our book club would use it every month.\n\nPaste in a list of titles and authors, and get a page of bookmarks to print and cut out, one per book. Six to a page would be perfect.\n\nIt doesn’t need accounts or anything clever. A single web page is plenty.',
     owner: 'helper', parallel: true, tags: ['printing', 'books'], values: ['education'], size: 'small', audience: { $type: sq('anyone') } } },
+  // One the board has archived (./archive.js): Kai turned in a pull request weeks ago, and
+  // Juniper hasn't been back to it since she asked.
+  { id: '3sq-juniper-keys', by: 'did:example:juniper', at: 26 * day, value: {
+    title: 'Keyboard shortcuts for the flashcard app', stage: 'young',
+    subject: { $type: sq('githubIssue'), url: 'https://github.com/example/flashdeck/issues/5', repo: 'example/flashdeck', number: 5 },
+    spec: 'Flipping cards with the mouse is slow. Space to flip, and the arrow keys for “got it” and “again”, would make it usable with one hand.',
+    wants: { tests: 'welcome' }, tags: ['javascript', 'accessibility'], values: ['accessibility', 'education'], size: 'tiny', audience: { $type: sq('anyone') } } },
   // Two you helped finish a while back: they're what's in the garden you've watered.
   { id: '3sq-priya-done', by: 'did:example:priya', at: 21 * day, state: 'sprouted', value: {
     title: 'A carbon label for recipes',
@@ -112,6 +119,7 @@ const TAKES = [
   { id: '3tk-juniper-you', by: 'did:example:juniper', on: '3sq-you', at: 5 * day, value: { setup: { harness: 'claude-code', models: ['claude-sonnet-5-5'] } } }
 ];
 const DELIVERIES = [
+  { id: '3dl-kai-juniper', by: 'did:example:kai', on: '3sq-juniper-keys', at: 19 * day, state: 'open', value: { url: 'https://github.com/example/flashdeck/pull/6', setup: { harness: 'claude-code', models: ['claude-opus-5-5'] }, note: 'Space, ← and →, and a list of them under “?”.' } },
   { id: '3dl-kai-sam', by: 'did:example:kai', on: '3sq-sam', at: 6 * day, state: 'merged', value: { url: 'https://github.com/example/quizbowl/pull/4', setup: { harness: 'claude-code', models: ['claude-opus-5-5'] }, note: 'Hint button plus a little “hinted” badge on the score screen.' } },
   { id: '3dl-juniper-you', by: 'did:example:juniper', on: '3sq-you', at: 4 * day, state: 'merged', value: { url: 'https://github.com/example/pocket-almanac/pull/13', setup: { harness: 'claude-code', models: ['claude-sonnet-5-5'] }, note: 'Both themes, taken at the same window size.' } },
   { id: '3dl-you-priya', by: ME, on: '3sq-priya-done', at: 18 * day, value: { url: 'https://github.com/you-example/recipe-footprint', setup: { harness: 'claude-code', models: ['claude-sonnet-5-5'] }, note: 'One page, no accounts. The numbers are rough and say so.' } },
