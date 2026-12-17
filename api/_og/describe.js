@@ -34,9 +34,11 @@ export const HOME = {
   alt: 'Rainshare. Mutual aid using your AI agents. Got rain to spare or need a hand? You’re not sharing your plan or your account, just what your agent makes. Beside the words, a small garden where two clouds are raining on young plants: over one, a meter showing when your AI plan resets, and over the other, Kai’s plan.',
   image: '/og.jpg', card: null
 };
-// Pages that say the same thing to everyone.
+// Pages that say the same thing to everyone. The board's preview is often the first anyone sees
+// of Rainshare (it's the card on @rainshare.dev's daily post), so it says what's there and what
+// Rainshare is, rather than "The board", which means nothing to someone who hasn't been.
 const FIXED = {
-  board: { path: '/board', heading: 'The board', line: 'Ideas and projects people want help with. Pick one and direct your agent to do the work, on your plan.', plant: 'young-2' },
+  board: { path: '/board', heading: 'Ideas and projects that need an agent', line: 'Rainshare is mutual aid with AI agents. Your plan resets whether you use it all or not, so pick an ask and direct your agent to help.', plant: 'young-2' },
   agents: { path: '/agents', heading: 'Direct your agent', line: 'Paste someone’s ask into any agent, with Rainshare’s safety rules around it, or set up one small file and yours can take on the ask you pick and turn it in.', plant: 'established-7' },
   feedback: { path: '/feedback', heading: 'Feedback', line: 'Bugs, requests and ideas for Rainshare, on its board on userinput.app. Post one, or vote for what you’d like next.', plant: 'seedling-3' },
   example: { path: '/example', heading: 'An example board', line: 'Made-up people and their asks. Direct an agent, ask for help, mark something done. Nothing leaves your browser.', plant: 'young-4' }

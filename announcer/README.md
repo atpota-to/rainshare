@@ -12,18 +12,22 @@ records: asks, takes, turn-ins and people's settings (`dev.rainshare.seed`, `.ta
 (`src/run.js`):
 
 - **Posts** (`src/posts.js`): once a day, after 15:45 UTC, one post saying how many new asks
-  are on the board, tagging up to three of the people who asked (the first that day), and asking
-  readers to help, with a card for the board:
+  are on the board, tagging up to three of the people who asked (the first that day), and, a
+  paragraph down, asking readers to help, with a card for the board:
 
-  > 5 new asks on the board, from @alice.example, @bob.example, @kai.example and 1 other.<br>
+  > 5 new asks on the board, from @alice.example, @bob.example, @kai.example and 1 other.
+  >
   > Have spare usage left on your AI coding plan before it resets? Help someone out by directing
   > your agent to one of them.
 
-  With one ask, the last words are "to the task". It counts
+  With one ask, the last words are "to the task", and the card is that ask's own page, as its
+  link preview has it (`api/_og/describe.js`), so the picture is the ask's. If that preview can't
+  be had, the card is the board's. It counts
   the asks asked since 15:45 the day before that nobody's on yet: not one someone has said
   they're on, has turned work in for, or that's done or closed, as the board's "Nobody on it
-  yet" has it. No titles go out, so nobody reads the asks first. Hiding an ask, or its asker,
-  takes down a post that tagged them, and the next run makes that day's again without them. A
+  yet" has it. The post's words give no titles, so nobody reads the asks first. Hiding an ask,
+  or its asker, takes down a post that tagged them or has the ask's card, and the next run makes
+  that day's again without them. A
   day with no new asks gets no post.
 - **Messages** (`src/messages.js`): for each person who asked for them in their settings, their
   updates since their last message (someone's on their ask, work's been turned in, an ask they
@@ -93,9 +97,11 @@ Don't run it for real in two places at once: two runs can send someone the same 
 
 ## Taking a post down
 
-The Privacy Policy says we'll delete a post about someone's ask when they ask. Only the posts
-from before 20 November 2026 named an ask: delete it in Bluesky, signed in as @rainshare.dev.
-Nothing posts it again. A post about an ask that's hidden is taken down by the next run, as long
+The Privacy Policy says we'll delete a post about someone's ask when they ask. A day's post
+shows an ask when it was the only new one that day (its card), and the posts from before 20
+November 2026 named one: delete it in Bluesky, signed in as @rainshare.dev. Nothing posts one
+from before 20 November again, but a day's post deleted before the next day's 15:45 UTC is made
+again by the next run, so wait till then, or hide the ask if it should come off the board too. A post about an ask that's hidden is taken down by the next run, as long
 as it's among the account's last 300 posts.
 
 ## Tests

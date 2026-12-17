@@ -1,9 +1,10 @@
 // @rainshare.dev's post for the day, saying how many new asks there are (announcer/src/posts.js),
 // against a stand-in network: a relay, the PLC directory, one PDS that holds everyone's repo (the
-// account's too), Bluesky's AppView, and the site's link preview pictures.
+// account's too), Bluesky's AppView, Slingshot's cache of the same records (which an ask's link
+// preview reads), and the site's link preview pictures.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { announce, compose, askAt, linksIn, reader, hiddenPosts, taggedHidden, tidAt, timeOfTid, nudge, MAX_TAGS, ACCOUNT } from '../announcer/src/posts.js';
+import { announce, compose, askCard, askAt, linksIn, reader, hiddenPosts, taggedHidden, tidAt, timeOfTid, nudge, MAX_TAGS, ACCOUNT } from '../announcer/src/posts.js';
 import { SEED, TAKE, DELIVERY, PROFILE, MODERATION, SITE } from '../core/ns.js';
 
 const NOW = Date.parse('2026-11-13T16:00:00Z'), ago = ms => new Date(NOW - ms).toISOString();
@@ -59,6 +60,14 @@ globalThis.fetch = async (input, init = {}) => {
   }
   if (u.host === 'public.api.bsky.app' && method === 'app.bsky.actor.getProfiles')
     return json({ profiles: q.getAll('actors').map(did => ({ did, handle: HANDLES[did], displayName: NAMES[did] || '' })) });
+  if (u.host === 'public.api.bsky.app' && method === 'app.bsky.actor.getProfile') {
+    const did = q.get('actor');
+    return HANDLES[did] ? json({ did, handle: HANDLES[did], displayName: NAMES[did] || '' }) : json({ error: 'InvalidRequest' }, 400);
+  }
+  if (u.host === 'slingshot.microcosm.blue' && method === 'com.atproto.repo.getRecord') {
+    const v = repos[q.get('repo')]?.[q.get('collection')]?.[q.get('rkey')];
+    return v ? json({ uri: `at://${q.get('repo')}/${q.get('collection')}/${q.get('rkey')}`, value: v }) : json({ error: 'RecordNotFound' }, 400);
+  }
   if (u.host === 'public.api.bsky.app' && method === 'app.bsky.graph.getRelationships')
     return json({ relationships: q.getAll('others').map(did => ({ did, ...(did === ERIN ? { blockedBy: `at://${ERIN}/app.bsky.graph.block/x` } : {}) })) });
   if (u.host === 'pds.test' && method === 'com.atproto.repo.listRecords') return json({ records: records(q.get('repo'), q.get('collection')) });
@@ -107,17 +116,17 @@ test('once 15:45 UTC has gone, one post says how many new asks there are, tags t
   assert.equal(created.length, 1);
   assert.equal(created[0].rkey, KEY, 'the day’s own record key, so no other run can post it too');
   const p = created[0].record;
-  assert.equal(p.text, '4 new asks on the board, from @alice.test, @dave.test, @frank.test and 1 other.\nHave spare usage left on your AI coding plan before it resets? Help someone out by directing your agent to one of them.',
+  assert.equal(p.text, '4 new asks on the board, from @alice.test, @dave.test, @frank.test and 1 other.\n\nHave spare usage left on your AI coding plan before it resets? Help someone out by directing your agent to one of them.',
     'Alice’s, Dave’s and Frank’s from yesterday afternoon, then Bob’s: not last week’s, a done one, one for mutuals, one asked since 15:45, nor Carol’s or Erin’s (blocked either way)');
-  assert.deepEqual(facetsOf(p), [['the board', `${SITE}/board`], ['@alice.test', ALICE], ['@dave.test', DAVE], ['@frank.test', FRANK]]);
+  assert.deepEqual(facetsOf(p), [['@alice.test', ALICE], ['@dave.test', DAVE], ['@frank.test', FRANK]], 'nothing linked but who’s tagged: the card is the link');
   assert.deepEqual(out.post.tagged, [ALICE, DAVE, FRANK]);
   assert.deepEqual(p.embed, { $type: 'app.bsky.embed.external', external: {
-    uri: `${SITE}/board`, title: 'The board', description: 'Ideas and projects people want help with. Pick one and direct your agent to do the work, on your plan.',
+    uri: `${SITE}/board`, title: 'Ideas and projects that need an agent', description: 'Rainshare is mutual aid with AI agents. Your plan resets whether you use it all or not, so pick an ask and direct your agent to help.',
     thumb: { $type: 'blob', ref: { $link: 'bafkthumb' }, mimeType: 'image/png', size: 4 } } });
   assert.deepEqual(p.langs, ['en']);
   assert.ok(!Number.isNaN(Date.parse(p.createdAt)));
   assert.deepEqual([out.day, out.count, out.post.uri, out.post.error], ['2026-11-13T15:45:00.000Z', 4, `at://${ACCOUNT}/${POST}/${KEY}`, null]);
-  assert.ok(!/Fix the flaky test|weather|Linked in/.test(p.text + JSON.stringify(p.embed)), 'no titles');
+  assert.ok(!/Fix the flaky test|weather|Linked in/.test(p.text + JSON.stringify(p.embed)), 'no titles, with more than one ask');
 
   created = [];
   const again = await run();
@@ -129,12 +138,22 @@ test('once 15:45 UTC has gone, one post says how many new asks there are, tags t
   assert.equal(created.length, 1, 'the next day, the next day’s');
 });
 
-test('one new ask is a count too, and a day with none gets no post', async () => {
-  const now = Date.parse('2026-11-14T16:00:00Z');
-  repos[BOB][SEED]['3n2eeeeeeeee2'].createdAt = '2026-11-14T10:00:00Z';
-  await run({ now });
+test('one new ask is a count too, with that ask’s own card, and a day with none gets no post', async () => {
+  const now = Date.parse('2026-11-14T16:00:00Z'), E = '3n2eeeeeeeee2';
+  repos[BOB][SEED][E].createdAt = '2026-11-14T10:00:00Z';
+  const pictures = [];
+  og = u => { pictures.push(u.search); return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), { headers: { 'content-type': 'image/png' } }); };
+  const first = await run({ now });
   const day = now - 15 * 60e3;
-  assert.deepEqual(created.map(c => [c.rkey, c.record.text]), [[tidAt(day), 'A new ask on the board, from @bob.test.\nHave spare usage left on your AI coding plan before it resets? Help someone out by directing your agent to the task.']]);
+  assert.deepEqual(created.map(c => [c.rkey, c.record.text]), [[tidAt(day), 'A new ask on the board, from @bob.test.\n\nHave spare usage left on your AI coding plan before it resets? Help someone out by directing your agent to the task.']]);
+  const p = created[0].record;
+  assert.deepEqual(facetsOf(p), [['@bob.test', BOB]]);
+  // The card is the ask's page, by DID so it lasts, as its link preview has it, with that preview's picture.
+  assert.deepEqual(p.embed.external, {
+    uri: `${SITE}/seed/${BOB}/${E}`, title: 'Only just asked', description: 'Bob the Builder is asking for help with an idea on Rainshare.',
+    thumb: { $type: 'blob', ref: { $link: 'bafkthumb' }, mimeType: 'image/png', size: 4 } });
+  assert.deepEqual(pictures, [`?kind=seed&who=${encodeURIComponent(BOB)}&rkey=${E}`]);
+  assert.equal(first.post.link, `${SITE}/seed/${BOB}/${E}`);
   created = [];
   const out = await run({ now: now + DAY });
   assert.deepEqual([created.length, out.count, out.post], [0, 0, null]);
@@ -246,10 +265,41 @@ test('a post tags a few at most, each once, and fewer if that’s what it takes 
   assert.ok([...new Intl.Segmenter().segment(p.text)].length <= 300);
   assert.match(p.text, /, from @p0\.x+\.y+\.test and 5 others\./);
   assert.deepEqual(p.tagged, [people[0]]);
-  // No one to tag: just the count.
+  // No one to tag: just the count. And an ask whose link preview can't be had (Slingshot hasn't got it) gets the board's card.
   p = await compose(asks.slice(0, 1), new Map());
-  assert.equal(p.text, `A new ask on the board.\n${nudge(true)}`);
-  assert.deepEqual(p.card, { uri: `${SITE}/board`, title: 'The board', description: 'Ideas and projects people want help with. Pick one and direct your agent to do the work, on your plan.', image: `${SITE}/api/og?kind=board` });
+  assert.equal(p.text, `A new ask on the board.\n\n${nudge(true)}`);
+  assert.deepEqual(p.card, { uri: `${SITE}/board`, title: 'Ideas and projects that need an agent', description: 'Rainshare is mutual aid with AI agents. Your plan resets whether you use it all or not, so pick an ask and direct your agent to help.', image: `${SITE}/api/og?kind=board` });
+  assert.deepEqual(p.facets, [], 'and nothing in the text is a link');
+});
+
+test('one ask’s card is its link preview, and there’s none for an ask that’s hidden or not for everyone', async () => {
+  assert.deepEqual(await askCard({ uri: `at://${ALICE}/${SEED}/${A1}`, repo: ALICE, value: repos[ALICE][SEED][A1] }), {
+    uri: `${SITE}/seed/${ALICE}/${A1}`, title: 'Fix the flaky test', description: 'Alice is asking for help with a project on Rainshare. The login test fails one run in five. Make it pass every time.',
+    image: `${SITE}/api/og?kind=seed&who=${encodeURIComponent(ALICE)}&rkey=${A1}` });
+  assert.equal(await askCard({ uri: `at://${ALICE}/${SEED}/3n2ddddddddd2` }), null, 'one for mutuals');
+  repos[ACCOUNT][MODERATION] = { [`${ALICE}:${SEED}:${A1}`]: { subject: `at://${ALICE}/${SEED}/${A1}`, action: 'hide', reason: 'spam', createdAt: ago(HOUR) } };
+  assert.equal(await askCard({ uri: `at://${ALICE}/${SEED}/${A1}` }), null, 'one that’s hidden');
+  assert.equal(await askCard({ uri: 'not an ask' }), null);
+});
+
+test('hiding the ask a day’s post has the card of takes it down, even if nobody was tagged', async () => {
+  const now = Date.parse('2026-11-14T16:00:00Z'), E = '3n2eeeeeeeee2', key = tidAt(now - 15 * 60e3);
+  repos[BOB][SEED][E].createdAt = '2026-11-14T10:00:00Z';
+  await run({ now });
+  // Bluesky had no handle for Bob, so the post tagged nobody: its card is all that shows his ask.
+  const post = { rkey: key, value: { ...created[0].record, facets: created[0].record.facets.filter(f => !f.features[0].did) } };
+  assert.equal(post.value.embed.external.uri, `${SITE}/seed/${BOB}/${E}`);
+  assert.deepEqual(taggedHidden([post], { seeds: [], hidden: new Map([[`at://${BOB}/${SEED}/${E}`, {}]]) }), [{ rkey: key, ask: `at://${BOB}/${SEED}/${E}` }]);
+  assert.deepEqual(taggedHidden([post], { seeds: [], hidden: new Map([[`at://${BOB}`, {}]]) }), [{ rkey: key, ask: `at://${BOB}` }], 'or his account');
+  assert.deepEqual(taggedHidden([post], { seeds: [], hidden: new Map([[`at://${ALICE}/${SEED}/${A1}`, {}]]) }), [], 'not for someone else’s');
+  assert.deepEqual(taggedHidden([{ ...post, rkey: '3n2hand0000z2' }], { seeds: [], hidden: new Map([[`at://${BOB}/${SEED}/${E}`, {}]]) }), [], 'nor a post that isn’t a day’s');
+
+  // On the network: it's hidden, the post comes down, and with nothing else new that day, none goes up.
+  repos[ACCOUNT][MODERATION] = { [`${BOB}:${SEED}:${E}`]: { subject: `at://${BOB}/${SEED}/${E}`, action: 'hide', reason: 'spam', createdAt: ago(0) } };
+  created = [];
+  const out = await run({ now: now + 60e3 });
+  assert.deepEqual(out.takenDown, [{ ask: `at://${BOB}/${SEED}/${E}`, uri: `at://${ACCOUNT}/${POST}/${key}`, error: null }]);
+  assert.deepEqual([deleted, created.length, out.count], [[key], 0, 0]);
 });
 
 test('hiding someone the day’s post tagged takes it down, and it’s made again without them', async () => {
