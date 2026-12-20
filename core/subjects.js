@@ -1,7 +1,7 @@
 // Where the work is: an issue or repo on Tangled, GitHub or knotless, or any git URL.
 // Parsing what someone pasted, describing it, the URL to clone, and (where the forge has a
 // public API) the issue's title and whether a pull request has landed.
-import { SEED } from './ns.js';
+import { SEED, GITHUB_LOGIN } from './ns.js';
 import { getJSON, xrpc, parseUri, handleOf, resolveHandle, isDid } from './net.js';
 
 export const BOBBIN = 'https://api.tangled.org'; // Tangled's public, read-only API
@@ -199,6 +199,49 @@ export async function knotlessIssues(repo){
 }
 /** The subject for an issue picked from one of those repos. */
 export const knotlessIssueSubject = (repoUrl, uri) => ({ $type: T('knotlessIssue'), url: knotlessPage(repoUrl, uri), repoUrl, uri });
+
+/* ---------- the subject for what's picked from those lists ---------- */
+// The asking form (../ui/post.js) and the sites that use the kit build the same subjects from
+// the same lists, so an ask about a repo picked on one is the record the other would write.
+/** One of someone's Tangled repos, as tangledRepos lists it. */
+export const tangledRepoSubject = r => ({ $type: T('repo'), url: r.url, forge: 'tangled', repoDid: r.repoDid, name: String(r.url).replace(TANGLED + '/', '') });
+/** An issue on a Tangled repo, as tangledIssues lists it. `repoUrl` is the repo's page, where known. */
+export const tangledIssueSubject = (repoDid, issue, repoUrl) => ({ $type: T('tangledIssue'), uri: issue.uri, cid: issue.cid, repo: repoDid, ...(repoUrl ? { repoUrl } : {}) });
+/** One of someone's knotless repos, as knotlessRepos lists it. */
+export const knotlessRepoSubject = r => ({ $type: T('repo'), url: r.url, forge: 'knotless', name: String(r.url).replace(KNOTLESS + '/', '') });
+
+/* ---------- GitHub, through its public API ---------- */
+// Without a sign-in GitHub answers about 60 of these an hour for each address, which a person
+// picking a repo and an issue doesn't come near. A GitHub username is only what someone says is
+// theirs: it isn't checked, and nothing is written on GitHub.
+/**
+ * Someone's own public GitHub repos, most recently pushed first: [{ name, url, description }],
+ * `name` being "owner/name". Forks and archived repos are left out, since an ask about one
+ * belongs on the repo it came from, or nowhere. Repos of the organizations they're in aren't
+ * listed: those can be pasted.
+ */
+// "owner/name", with neither part only dots: REPO_NAME alone lets "../x" through, which a URL would read as a step up.
+const githubRepoName = n => REPO_NAME.test(String(n || '')) && !String(n).split('/').some(p => /^\.+$/.test(p));
+export async function githubRepos(login){
+  if (!GITHUB_LOGIN.test(String(login || ''))) return [];
+  const r = await getJSON(`${GITHUB_API}/users/${encodeURIComponent(login)}/repos?type=owner&sort=pushed&per_page=100`);
+  return (Array.isArray(r) ? r : []).filter(x => x && !x.fork && !x.archived && githubRepoName(x.full_name))
+    .map(x => ({ name: x.full_name, url: `https://github.com/${x.full_name}`, description: typeof x.description === 'string' ? x.description : '' }));
+}
+/**
+ * A GitHub repo's open issues, most recently updated first: [{ number, title, body, url, createdAt }].
+ * GitHub lists pull requests among issues; they're left out.
+ */
+export async function githubIssues(repo){
+  if (!githubRepoName(repo)) return [];
+  const r = await getJSON(`${GITHUB_API}/repos/${repo}/issues?state=open&sort=updated&direction=desc&per_page=100`);
+  return (Array.isArray(r) ? r : []).filter(x => x && !x.pull_request && Number.isInteger(x.number) && x.number > 0)
+    .map(x => ({ number: x.number, title: typeof x.title === 'string' && x.title.trim() ? x.title : 'Untitled issue', body: typeof x.body === 'string' ? x.body : '', url: `https://github.com/${repo}/issues/${x.number}`, createdAt: x.created_at }));
+}
+/** One of someone's GitHub repos, as githubRepos lists it. */
+export const githubRepoSubject = r => ({ $type: T('repo'), url: `https://github.com/${r.name}`, forge: 'github', name: r.name });
+/** An issue on a GitHub repo ("owner/name"), as githubIssues lists it. */
+export const githubIssueSubject = (repo, issue) => ({ $type: T('githubIssue'), url: `https://github.com/${repo}/issues/${issue.number}`, repo, number: issue.number });
 
 /* ---------- what's said on an issue, on knotless or Tangled ---------- */
 // An ask on one of their issues talks there: its comments are the issue's (../core/comments.js).

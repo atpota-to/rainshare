@@ -272,7 +272,12 @@ reads and writes it with the kit (below).
 
 `core/kit.js` is what another site needs to work with Rainshare's records: the record builders, the
 brief, the checks on an ask's words, where an ask stands, the space and label helpers, and links to
-an ask, a group's board and asking a group on rainshare.dev. `npm run build:kit` bundles it into
+an ask, a group's board and asking a group on rainshare.dev. For an asking form it also has what
+rainshare.dev's uses to find where the work is: someone's repos on Tangled and knotless (by DID)
+and on GitHub (by username, which rainshare.dev doesn't offer yet), a repo's open issues, the
+subject for whichever is picked, an issue's title and words to start from, and the GitHub username
+someone saved in Rainshare's settings. Those ask each forge's public API, and the person's own
+server, with no sign-in. `npm run build:kit` bundles it into
 `kit/rainshare-kit.js`, which is committed so a site can copy it from a checkout without building.
 Run it again after changing anything the kit uses; `test/kit.test.mjs` checks that its version
 matches `KIT_VERSION`, which is worth moving on with any change to the records or the brief.

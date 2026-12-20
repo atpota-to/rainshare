@@ -6,8 +6,8 @@
 //
 // rainshare.js owns the screen and hands in what this needs as `ui`; this keeps the draft
 // (so it survives leaving and coming back) and draws the steps.
-import { SEED, BOARD, STAGE, STAGES, FAMILIES, LEVELS, GROUPS, FEATURES, HANDLE } from '../core/ns.js';
-import { parseSubject, describeSubject, kindOf, subjectInfo, knotlessIssueSubject, safeHttp } from '../core/subjects.js';
+import { BOARD, STAGE, STAGES, FAMILIES, LEVELS, GROUPS, FEATURES, HANDLE } from '../core/ns.js';
+import { parseSubject, describeSubject, kindOf, subjectInfo, tangledRepoSubject, tangledIssueSubject, knotlessRepoSubject, knotlessIssueSubject, safeHttp } from '../core/subjects.js';
 import { newRepoPlaces } from '../core/forges.js';
 import { specFromIssue } from '../core/records.js';
 import { writableForge, FORGE_SAID } from '../core/forgewrite.js';
@@ -100,11 +100,9 @@ export function createPoster(ui){
   // from the same way. What differs is what each calls a repo, and the subject it makes.
   const PICKERS = {
     tangled: { name: 'Tangled', sample: 'https://tangled.org/you/repo/issues/12', id: r => r.repoDid, repos: () => src().tangledRepos(), issues: id => src().tangledIssues(id),
-      repo: r => ({ $type: `${SEED}#repo`, url: r.url, forge: 'tangled', repoDid: r.repoDid, name: r.url.replace('https://tangled.org/', '') }),
-      issue: (r, i, id) => ({ $type: `${SEED}#tangledIssue`, uri: i.uri, cid: i.cid, repo: id, ...(r?.url ? { repoUrl: r.url } : {}) }) },
+      repo: tangledRepoSubject, issue: (r, i, id) => tangledIssueSubject(id, i, r?.url) },
     knotless: { name: 'knotless', sample: 'https://knotless.dev/you.bsky.social/repo/issue/…', id: r => r.uri, repos: () => src().knotlessRepos(), issues: id => src().knotlessIssues(id),
-      repo: r => ({ $type: `${SEED}#repo`, url: r.url, forge: 'knotless', name: r.url.replace('https://knotless.dev/', '') }),
-      issue: (r, i) => knotlessIssueSubject(r.url, i.uri) }
+      repo: knotlessRepoSubject, issue: (r, i) => knotlessIssueSubject(r.url, i.uri) }
   };
   const picker = () => PICKERS[P.kind] || null;
   const repoOf = id => Array.isArray(P.repos) ? P.repos.find(r => picker()?.id(r) === id) : null;
