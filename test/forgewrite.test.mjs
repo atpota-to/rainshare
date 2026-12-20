@@ -345,7 +345,9 @@ test('sign-in asks for the forges up front, and for less only if a server refuse
   const { MODERATE, moderates, canModerate } = await import('../src/scope.js');
   const modSteps = ladder(undefined, { moderator: true });
   const boardSteps = [...ladder(undefined, { moderator: true, boardModerator: true }), ...ladder(undefined, { boardModerator: true })];
-  assert.deepEqual(new Set(tokens(DECLARED_SCOPE)), new Set([...steps, ...modSteps, ...boardSteps].flatMap(tokens)));
+  // And your groups' boards (asked for only when you tick them: test/spaces.test.mjs).
+  const groupSteps = ladder(undefined, { groups: true });
+  assert.deepEqual(new Set(tokens(DECLARED_SCOPE)), new Set([...steps, ...modSteps, ...boardSteps, ...groupSteps].flatMap(tokens)));
   assert.deepEqual(modSteps, steps.map(s => s + ' ' + MODERATE));
   assert.ok(steps.every(s => !canModerate(s)) && modSteps.every(canModerate), 'nobody else is asked to write moderation records');
   assert.ok(moderates('did:plc:cmkittusvczhnei4gjt3asiv') && moderates('@Rainshare.dev') && !moderates('alice.test') && !moderates('did:plc:alice'));

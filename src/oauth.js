@@ -5,7 +5,8 @@
 //
 // Sign-in asks for everything up front: your Rainshare records, and posting to knotless and
 // Tangled for you (issues, comments, pull requests, vouches), so nobody is sent back to their
-// server halfway through something. Posting to either is yours to leave out before you go
+// server halfway through something. Your groups' private boards are asked for only when you tick
+// them (or come from a group's board, where they start ticked). Posting to either is yours to leave out before you go
 // (./signin.js), and to add later. Your records are asked for by Rainshare's permission set, so
 // your server's page can say what they are in a sentence. A server that refuses part of what's
 // asked (invalid_scope), the set included, is asked again for less, a step at a time, down to
@@ -13,7 +14,7 @@
 //
 // Making an account is the same sign-in, started from a host's address (./hosts.js) in place of
 // a handle, with the host asked to open on its sign-up form.
-import { DECLARED_SCOPE, REDIRECT_PATH, PLC, FORGES, ladder, forgesIn, moderates, moderatesBoard } from './scope.js';
+import { DECLARED_SCOPE, REDIRECT_PATH, PLC, FORGES, ladder, forgesIn, groupsIn, moderates, moderatesBoard } from './scope.js';
 import { isHandle } from '../core/net.js';
 import { noSuchAccount, handleLookup } from './lookup.js';
 import { signsUp } from './hosts.js';
@@ -58,7 +59,7 @@ export async function start(){
     // Refused for asking too much: ask again for the next step down, if there is one. (A
     // server refuses as its page opens, before anyone has signed in or made an account there,
     // so someone making one is sent back to the sign-up form.)
-    if (e?.params?.get?.('error') === 'invalid_scope' && p?.handle && (p.step ?? 0) + 1 < ladder(p.forges).length) { signIn(p.handle, p.to, { forges: p.forges, step: (p.step ?? 0) + 1, create: !!p.create }).catch(() => {}); return { redirecting: true }; }
+    if (e?.params?.get?.('error') === 'invalid_scope' && p?.handle && (p.step ?? 0) + 1 < ladder(p.forges, { groups: !!p.groups }).length) { signIn(p.handle, p.to, { forges: p.forges, groups: !!p.groups, step: (p.step ?? 0) + 1, create: !!p.create }).catch(() => {}); return { redirecting: true }; }
     setPending(null);
     throw e;
   }
@@ -67,7 +68,7 @@ export async function start(){
   let to = null;
   try { to = r.state ? JSON.parse(r.state).to : null; } catch (_) {}
   const scope = await grantedScope(r.session);
-  return { session: r.session, to: samePath(to), forges: forgesIn(scope), scope };
+  return { session: r.session, to: samePath(to), forges: forgesIn(scope), groups: groupsIn(scope), scope };
 }
 /** What your server granted this sign-in, as a scope string ('' if it won't say). */
 export async function grantedScope(session){
@@ -110,14 +111,15 @@ export async function whereToMake(url){
 }
 
 // `who` is a handle or a DID, or a host's address with `create`, for making an account there.
-// `forges` is which forges to ask to post to: all of them unless told otherwise. `step` is
-// how far down the ladder to start (after a refusal that came back through the address bar).
-export async function signIn(who, to, { forges = FORGES, step = 0, create = false } = {}){
-  const c = await client(), state = JSON.stringify({ to }), steps = ladder(forges, { moderator: moderates(who), boardModerator: moderatesBoard(who) });
+// `forges` is which forges to ask to post to: all of them unless told otherwise. `groups` is
+// whether to ask for your groups' boards (../core/ns.js, GROUPS). `step` is how far down the
+// ladder to start (after a refusal that came back through the address bar).
+export async function signIn(who, to, { forges = FORGES, groups = false, step = 0, create = false } = {}){
+  const c = await client(), state = JSON.stringify({ to }), steps = ladder(forges, { groups, moderator: moderates(who), boardModerator: moderatesBoard(who) });
   // The sign-up form, where the host has one. (The lookup is the one signing in makes anyway, and kept.)
   const prompt = create && await whereToMake(who).then(w => w.create, () => false) ? { prompt: 'create' } : {};
   for (let i = Math.min(Math.max(0, step), steps.length - 1); ; i++) {
-    setPending({ handle: who, to, forges, step: i, create });
+    setPending({ handle: who, to, forges, groups, step: i, create });
     try { return await c.signIn(who, { scope: steps[i], state, ...prompt }); }
     catch (e) { if (e?.error !== 'invalid_scope' || i >= steps.length - 1) throw e; }
   }

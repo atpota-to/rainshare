@@ -509,9 +509,13 @@ test('the brief frames the request and the launchers paste as one command', () =
 });
 
 test('a space record URI splits into its space and record', () => {
-  assert.deepEqual(splitSpaceUri('at://did:plc:g/space/dev.rainshare.board/rainshare/did:plc:me/dev.rainshare.seed/3k1'),
-    { space: 'at://did:plc:g/space/dev.rainshare.board/rainshare', repo: 'did:plc:me', collection: 'dev.rainshare.seed', rkey: '3k1' });
+  assert.deepEqual(splitSpaceUri('at:space/did:plc:g/dev.rainshare.board/self/did:plc:me/dev.rainshare.seed/3k1'),
+    { space: 'at:space/did:plc:g/dev.rainshare.board/self', repo: 'did:plc:me', collection: 'dev.rainshare.seed', rkey: '3k1' });
   assert.equal(splitSpaceUri('at://did:plc:me/dev.rainshare.seed/3k1'), null);
+  // The old Open Social shape isn't one any more.
+  assert.equal(splitSpaceUri('at://did:plc:g/space/dev.rainshare.board/rainshare/did:plc:me/dev.rainshare.seed/3k1'), null);
+  assert.equal(splitSpaceUri('at:space/did:plc:g/dev.rainshare.board/self/did:plc:me/dev.rainshare.seed'), null);
+  assert.equal(splitSpaceUri('at:space/did:plc:g/dev.rainshare.board/../did:plc:me/dev.rainshare.seed/3k1'), null);
 });
 
 test('without groups, the example has nothing private and sign-in asks only for Rainshare’s records, and to follow @rainshare.dev', async () => {
@@ -576,14 +580,21 @@ test('the example circle answers like the real source', async () => {
   assert.equal(again.takes.length, 1); assert.equal(again.deliveries.length, 1);
   const posted = await src.plant({ title: 'My own', audience: 'anyone' });
   assert.ok((await src.board()).items.some(i => i.uri === posted.uri && i.closeness === 'self'));
-  // A private one goes into whichever group you pick, once that group has Rainshare.
-  const hackers = (await src.groups()).find(g => g.name === 'Weekend Hackers');
-  assert.equal(hackers.space, null);
-  await src.addToGroup(hackers.did);
-  const priv = await src.plant({ title: 'Weekend project' }, { group: hackers.did });
-  assert.match(priv.uri, /^at:\/\/did:example:hackers\/space\//);
+  // A private one goes into the group you pick, in its board's space. One without a board has
+  // none to go into: an admin adds it in the group's own console, so there's no way to here.
+  const gs = await src.groups(), hackers = gs.find(g => g.name === 'Weekend Hackers'), club = gs.find(g => g.space);
+  assert.equal(hackers.space, null); assert.equal(hackers.canAdd, true);
+  assert.equal(src.addToGroup, undefined);
+  assert.deepEqual(src.boardOf(hackers.did), { status: 'missing' });
+  const priv = await src.plant({ title: 'Book swap' }, { group: club.did });
+  assert.equal(priv.space, 'at:space/did:example:spineclub/dev.rainshare.board/self');
+  assert.match(priv.uri, /^at:space\/did:example:spineclub\/dev\.rainshare\.board\/self\/did:example:you\/dev\.rainshare\.seed\//);
   const mineNow = (await src.board()).items.find(i => i.uri === priv.uri);
-  assert.equal(mineNow.group.name, 'Weekend Hackers'); assert.equal(mineNow.value.audience.group, hackers.did);
+  assert.equal(mineNow.group.name, 'Spine Club'); assert.equal(mineNow.value.audience.group, club.did);
+  // A group's page finds it by handle or DID, and says whether it's one of yours.
+  assert.equal((await src.group('spineclub.example')).mine.did, club.did);
+  assert.equal((await src.group('@SpineClub.example')).did, club.did);
+  assert.equal(await src.group('nobody.example'), null);
   const fresh = createDemoSource({ store });
   assert.equal((await fresh.seed(juniper.uri)).deliveries.length, 1);
   // One of your own is most of the way round: a friend's pull request has been merged, so it's

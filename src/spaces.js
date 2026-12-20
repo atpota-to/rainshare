@@ -1,218 +1,197 @@
-// Private seeds: the spaces alpha, from the browser, as the signed-in person.
+// Private seeds: a group's Rainshare space, from the browser, as the signed-in person.
 //
-//   reading   delegation token from your own PDS → space credential from the group's
-//             host → each writer's records from their own PDS, every request signed
-//             (RFC 9421) by a fresh P-256 key the credential is bound to
-//   writing   your own records into a group's space, on your own PDS
-//   host      the group host's methods (your groups, a group's spaces, adding Rainshare
-//             to one), with service auth your PDS mints
+//   reading   every member's records in the space. The group's host keeps the list of who has
+//             written there (the writer set) and decides who may read; each member's records come
+//             from their own server. The first read of a repo pulls all of it, checked against its
+//             latest commit, and each read after that only what changed.
+//   writing   your own records into the space, on your own server
+//   host      the group host's methods (your groups, a group as you see it), with service auth
+//             your own server signs for the host's `#atgrp` service
 //
-// Spaces are an alpha and the network is mid-change: opensocial.fyi still speaks the
-// first wire format (`Atproto-Space`, a signature labelled `atproto-space`), while
-// Bluesky's spaces-alpha PDS speaks the newer one from proposal 0016
-// (`Atproto-Space-Credential`, a `tag`ged signature, the key named in the body). Each
-// server's format is learned on first contact and remembered, so either works.
-import { HOST, AUD, NS } from './scope.js';
-import { pdsOf } from '../core/net.js';
+// The space work is @atproto/lex-space's: it asks your server for a delegation token, trades it at
+// the group's host for a space credential, signs each read with it, and checks what comes back.
+// It's loaded only when someone opens a group's board, so nobody else downloads it. There's no
+// live stream of a space to a browser yet, so the board asks again each time it's drawn
+// (../core/source.js keeps what it read for a short while).
+//
+// Written December 2026 against the Spaces public beta and the Atmosphere Groups draft, both of
+// which may still change. ../core/spaces.js has the addresses, and what the group has taken out.
+import { GROUP_HOST, BOARD } from '../core/ns.js';
+import { authorityOf, recordUri } from '../core/spaces.js';
+import { HOST_AUD } from './scope.js';
 
 /** An error with a name the screens can say something plain about. */
 export class SpaceError extends Error {
-  constructor(name, message, detail){ super(message || name); this.name = name; this.detail = detail; }
-}
-async function failure(res, fallback){
-  const body = await res.json().catch(() => ({}));
-  return new SpaceError(body.error || fallback || 'HTTP' + res.status, body.message || `${fallback || 'Request'} failed (${res.status})`, body);
+  constructor(name, message, cause){ super(message || name); this.name = name; this.cause = cause; }
 }
 
-/* ---------- signing keys and space signatures ---------- */
-const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
-function base58(bytes){
-  const digits = [0];
-  for (const byte of bytes) {
-    let carry = byte;
-    for (let i = 0; i < digits.length; i++) { carry += digits[i] << 8; digits[i] = carry % 58; carry = (carry / 58) | 0; }
-    while (carry) { digits.push(carry % 58); carry = (carry / 58) | 0; }
-  }
-  let out = '';
-  for (const byte of bytes) { if (byte) break; out += '1'; }
-  for (let i = digits.length - 1; i >= 0; i--) out += B58[digits[i]];
+/* ---------- what went wrong, in words ---------- */
+const NOT_ALLOWED = new Set(['NotAuthorized', 'Forbidden', 'AccountNotAuthorized', 'NotAllowed', 'UserNotAuthorized', 'CredentialRevoked', 'NotAMember']);
+const SCOPE = /ScopeMissing|InsufficientScope|invalid_scope/i;
+const codeOf = e => ({ error: typeof e?.error === 'string' ? e.error : typeof e?.body?.error === 'string' ? e.body.error : '', status: typeof e?.status === 'number' ? e.status : 0 });
+/** A failure from the space library, your server or the group's host, as a SpaceError. */
+export function explain(e){
+  if (e instanceof SpaceError) return e;
+  const { error, status } = codeOf(e), said = `${error} ${e?.message || ''}`;
+  if (error === 'SpaceNotFound' || error === 'SpaceDeleted') return new SpaceError('NoBoard', 'This group doesn’t have Rainshare yet.', e);
+  if (NOT_ALLOWED.has(error)) return new SpaceError('NotMember', 'Only the group’s members can open this.', e);
+  if (error === 'AppNotAuthorized') return new SpaceError('AppNotAllowed', 'The group doesn’t let Rainshare into its space.', e);
+  if (SCOPE.test(said) || e?.name === 'ScopeMissingError') return new SpaceError('Denied', 'Your sign-in doesn’t include your groups yet.', e);
+  if (error === 'MethodNotImplemented' || /XRPCNotSupported|NotImplemented/.test(error) || status === 501) return new SpaceError('NoSpaces', 'Your account’s server doesn’t do spaces yet.', e);
+  if (error === 'BadJwtAudience') return new SpaceError('VersionSkew', 'Your account’s server and the group’s host are on different versions of spaces.', e);
+  if (status === 429) return new SpaceError('TooMany', 'Your server says you’ve written a lot just now. Wait a little and try again.', e);
+  return new SpaceError(error || 'SpaceFailed', 'The group’s space didn’t answer just now.', e);
+}
+
+/* ---------- the library, loaded when it's needed ---------- */
+let libP = null;
+const lib = () => {
+  libP ??= Promise.all([import('@atproto/lex-space'), import('@atproto/lex-schema')]).then(([space, schema]) => ({
+    SpaceClient: space.SpaceClient,
+    // The space type, with no collections of its own: Rainshare checks each record itself
+    // (../core/records.js), and writes with the library's plain record methods.
+    board: schema.l.space('literal:self', BOARD, [])
+  }));
+  libP.catch(() => { libP = null; });
+  return libP;
+};
+
+/* ---------- record keys ---------- */
+// A TID (https://atproto.com/specs/tid): the time in microseconds and a random clock id, in
+// sortable base32. Made here, so a record's address is known before it's sent.
+const S32 = '234567abcdefghijklmnopqrstuvwxyz';
+const CLOCK = BigInt(Math.floor(Math.random() * 1024));
+let lastMicros = 0;
+export function tid(now = Date.now()){
+  let micros = now * 1000;
+  if (micros <= lastMicros) micros = lastMicros + 1;
+  lastMicros = micros;
+  let n = (BigInt(micros) << 10n) | CLOCK, out = '';
+  for (let i = 0; i < 13; i++) { out = S32[Number(n & 31n)] + out; n >>= 5n; }
   return out;
 }
-const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)));
-const utf8 = s => new TextEncoder().encode(s);
 
-// A fresh, non-extractable P-256 key, named by its did:key (compressed point behind the
-// p256-pub multicodec, 0x80 0x24).
-async function newKey(){
-  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
-  const raw = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
-  const point = [raw[64] & 1 ? 3 : 2, ...raw.subarray(1, 33)];
-  const did = 'did:key:z' + base58(new Uint8Array([0x80, 0x24, ...point]));
-  const sign = async data => new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, pair.privateKey, data));
-  return { pair, did, sign };
-}
-
-// The two wire formats, by what each server answers to.
-const OLD = 'atproto-space', NEW = 'atproto-space-credential';
-const dialects = new Map([[new URL(HOST).origin, OLD]]);
-const SCHEME = { [OLD]: 'Atproto-Space', [NEW]: 'Atproto-Space-Credential' };
-
-async function useHeaders(key, credential, audience, dialect){
-  const authorization = `${SCHEME[dialect]} ${credential}`;
-  const params = '("authorization" "atproto-space-audience")' + (dialect === NEW ? `;tag="${NEW}"` : '');
-  const base = [`"authorization": ${authorization}`, `"atproto-space-audience": ${audience}`, `"@signature-params": ${params}`].join('\n');
-  return {
-    authorization, 'atproto-space-audience': audience,
-    'signature-input': `${dialect}=${params}`,
-    signature: `${dialect}=:${b64(await key.sign(utf8(base)))}:`
-  };
-}
-// The exchange is sent in both shapes at once: the first format reads the delegation
-// token from `Authorization` and the key from a signature over it; the newer one reads
-// both from the body. Each ignores the other's half.
-async function exchangeHeaders(key, token){
-  const authorization = `Bearer ${token}`, params = `("authorization");keyid="${key.did}"`;
-  const base = `"authorization": ${authorization}\n"@signature-params": ${params}`;
-  return { authorization, 'signature-input': `${OLD}=${params}`, signature: `${OLD}=:${b64(await key.sign(utf8(base)))}:` };
-}
-const wrongDialect = body => /unsupported authorization type|missing space credential|malformed .*signature|signature tag/i.test(`${body.error} ${body.message}`);
-
-/* ---------- reading a space ---------- */
-export const authorityOf = space => (space.match(/^at:\/\/(did:[^/]+)\/space\//) || [])[1] || '';
-export const recordUri = (space, repo, collection, rkey) => `${space}/${repo}/${collection}/${rkey}`;
-
-const creds = new Map();
-const LEEWAY = 30;
-const expOf = jwt => { try { return JSON.parse(atob(jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).exp; } catch (_) { return 0; } };
-
-// Delegation token from your own PDS, then a credential from the space's authority.
-async function mint(session, space){
-  const r = await session.fetchHandler('/xrpc/com.atproto.space.getDelegationToken?space=' + encodeURIComponent(space));
-  if (!r.ok) {
-    const e = await failure(r, 'DelegationRefused');
-    if (r.status === 404 || r.status === 501 || /MethodNotImplemented|XRPCNotSupported|NotImplemented/.test(e.name)) throw new SpaceError('NoSpaces', 'Your account’s server doesn’t do spaces yet', e.detail);
-    throw e;
-  }
-  const { token } = await r.json();
-  const authority = authorityOf(space);
-  const [key, pds] = await Promise.all([newKey(), pdsOf(authority)]);
-  const res = await fetch(pds + '/xrpc/com.atproto.space.getSpaceCredential', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json', ...(await exchangeHeaders(key, token)) },
-    body: JSON.stringify({ space, credentialKid: key.did, delegationToken: token })
-  });
-  if (!res.ok) {
-    const e = await failure(res, 'CredentialRefused');
-    if (e.name === 'UserNotAuthorized' || e.name === 'NotAuthorized') throw new SpaceError('NotMember', 'Only members can open this', e.detail);
-    if (e.name === 'BadJwtAudience') throw new SpaceError('VersionSkew', 'Your account’s server and the group’s host are on different versions of the spaces alpha', e.detail);
-    throw e;
-  }
-  const { credential } = await res.json();
-  return { key, credential, exp: expOf(credential), authority };
-}
-
-function credentialFor(session, space){
+/* ---------- one space, as one person reads it ---------- */
+// Kept per person and space: the client (which holds the space credential and renews it), and
+// what's been read so far, so the next read pulls only the repos that changed, and only their
+// changes.
+const open = new Map();
+const keyOf = (repo, collection, rkey) => `${repo} ${collection} ${rkey}`;
+async function stateFor(session, space){
   const id = session.did + ' ' + space;
-  let held = creds.get(id);
-  if (!held) {
-    held = mint(session, space);
-    creds.set(id, held);
-    held.catch(() => { if (creds.get(id) === held) creds.delete(id); });
+  let s = open.get(id);
+  if (!s) {
+    s = (async () => {
+      const { SpaceClient, board } = await lib();
+      const agent = { did: session.did, fetchHandler: (path, init) => session.fetchHandler(path, init) };
+      return { client: SpaceClient.openSpace(board, space, { agent }), recs: new Map(), cids: new Map(), heads: new Map(), writers: new Set(), retry: new Set(), cursor: undefined, running: null };
+    })();
+    open.set(id, s);
+    s.catch(() => { if (open.get(id) === s) open.delete(id); });
   }
-  return held.then(async c => {
-    if (c.exp - LEEWAY > Date.now() / 1000) return c;
-    creds.delete(id); return credentialFor(session, space);
-  });
+  return s;
 }
-/** Drop every held credential, for when someone signs out. */
-export const forgetCredentials = () => creds.clear();
+/** Forget every space read and every credential held, for when someone signs out. */
+export const forgetCredentials = () => { open.clear(); tokens.clear(); };
 
-// A request signed with the credential, addressed to the repo it reads (or, for the
-// space host, the authority), in whichever format that server speaks.
-// The first request to a server learns its format; others to it wait for that answer
-// rather than each guessing (a group's members are often all on one PDS).
-const probing = new Map();
-async function spaceFetch(session, space, url){
-  const origin = new URL(url).origin;
-  if (dialects.has(origin)) return negotiate(session, space, url);
-  if (probing.has(origin)) { await probing.get(origin); return negotiate(session, space, url); }
-  const p = negotiate(session, space, url);
-  probing.set(origin, p.catch(() => {}));
-  try { return await p; } finally { probing.delete(origin); }
+const LANES = 4;
+async function lanes(items, work){
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(LANES, items.length) }, async () => { while (next < items.length) await work(items[next++]); }));
 }
-async function negotiate(session, space, url){
-  const origin = new URL(url).origin, audience = new URL(url).searchParams.get('repo') || authorityOf(space);
-  const send = async (c, d) => fetch(url, { headers: { accept: 'application/json', ...(await useHeaders(c.key, c.credential, audience, d)) } });
-  const bodyOf = r => r.clone().json().catch(() => ({}));
-  let c = await credentialFor(session, space);
-  const known = dialects.get(origin), first = known || NEW;
-  let res = await send(c, first);
-  if (res.ok) { dialects.set(origin, first); return res; }
-  // A server that doesn't know the scheme says so with a 400 (a PDS) or a 401 (a host).
-  if ((res.status === 400 || res.status === 401) && (wrongDialect(await bodyOf(res)) || (!known && res.status === 401))) {
-    const other = first === NEW ? OLD : NEW, alt = await send(c, other);
-    if (alt.ok) { dialects.set(origin, other); return alt; }
-    // The other format was understood, so its answer is the real one.
-    if (!wrongDialect(await bodyOf(alt))) { dialects.set(origin, other); res = alt; }
+function replace(s, repo, records){
+  for (const k of [...s.recs.keys()]) if (k.startsWith(repo + ' ')) { s.recs.delete(k); s.cids.delete(k); }
+  for (const r of records) { const k = keyOf(repo, r.collection, r.rkey); s.recs.set(k, { repo, collection: r.collection, rkey: r.rkey, value: r.record, cid: String(r.cid) }); s.cids.set(k, r.cid); }
+}
+async function pull(s, repo){
+  const head = s.heads.get(repo), lookup = (collection, rkey) => s.cids.get(keyOf(repo, collection, rkey)) ?? null;
+  const got = await s.client.pullRepo(head ? { repo, head, lookup } : { repo, lookup });
+  if (got.type === 'changes') {
+    for (const c of got.changes) {
+      const k = keyOf(repo, c.collection, c.rkey);
+      if (c.cid && c.record) { s.recs.set(k, { repo, collection: c.collection, rkey: c.rkey, value: c.record, cid: String(c.cid) }); s.cids.set(k, c.cid); }
+      else { s.recs.delete(k); s.cids.delete(k); }
+    }
+    s.heads.set(repo, got.head);
+  } else if (got.type === 'snapshot') { replace(s, repo, got.records); s.heads.set(repo, got.head); }
+  else { replace(s, repo, []); s.heads.delete(repo); }
+}
+// Ask which repos changed since last time, and pull those. One member's server being down holds up
+// nobody else's records: theirs is tried again next time.
+async function sync(s){
+  const dirty = new Set(s.retry);
+  let top = s.cursor;
+  for await (const w of s.client.writers(s.cursor ? { cursor: s.cursor } : {})) {
+    if (!top || w.spaceRev > top) top = w.spaceRev;
+    if (w.$type === 'com.atproto.space.defs#repoRemoved') { replace(s, w.repo, []); s.heads.delete(w.repo); s.writers.delete(w.repo); s.retry.delete(w.repo); dirty.delete(w.repo); }
+    else { s.writers.add(w.repo); if (s.heads.get(w.repo)?.rev !== w.repoRev) dirty.add(w.repo); }
   }
-  if (res.status !== 401) return res;
-  // Not the format: the credential, then. Mint once more through the session.
-  creds.delete(session.did + ' ' + space);
-  c = await credentialFor(session, space);
-  return send(c, dialects.get(origin) || first);
+  await lanes([...dirty], repo => pull(s, repo).then(() => { s.retry.delete(repo); }, e => { console.warn('rainshare space pull', repo, e); s.retry.add(repo); }));
+  s.cursor = top;
 }
 
-/** Who has written into a space: the writer set, from the space host. */
-export async function writers(session, space){
-  const res = await spaceFetch(session, space, `${await pdsOf(authorityOf(space))}/xrpc/com.atproto.space.listRepos?space=${encodeURIComponent(space)}&limit=100`);
-  if (!res.ok) throw await failure(res, 'ListReposFailed');
-  return ((await res.json()).repos || []).map(r => r.did);
+/**
+ * Every record in a space, across every member who has written there, each from their own server:
+ * { writers, records: [{ repo, collection, rkey, cid, value, uri }] }. `collections` narrows it.
+ * (The group's labels come too, whatever `collections` says: ../core/spaces.js reads them.)
+ */
+export async function readSpace(session, space, collections){
+  try {
+    const s = await stateFor(session, space);
+    // Two reads at once share one sync.
+    s.running ??= sync(s).finally(() => { s.running = null; });
+    await s.running;
+    const want = collections ? new Set([...collections, 'com.atproto.label.record']) : null;
+    const records = [...s.recs.values()].filter(r => !want || want.has(r.collection)).map(r => ({ ...r, uri: recordUri(space, r.repo, r.collection, r.rkey) }));
+    return { writers: [...s.writers], records };
+  } catch (e) { throw explain(e); }
 }
 
-/** Every record of these collections in a space, across every writer, each from its own PDS. */
-export async function readSpace(session, space, collections, { repos } = {}){
-  const who = repos || await writers(session, space);
-  const out = [];
-  await Promise.all(who.map(async repo => {
-    const pds = await pdsOf(repo).catch(() => null); if (!pds) return;
-    await Promise.all(collections.map(async collection => {
-      const q = new URLSearchParams({ space, repo, collection, limit: '100' });
-      const res = await spaceFetch(session, space, `${pds}/xrpc/com.atproto.space.listRecords?${q}`).catch(() => null);
-      if (!res || !res.ok) return;
-      for (const r of (await res.json()).records || []) out.push({ repo, collection, rkey: r.rkey, cid: r.cid, value: r.value, uri: recordUri(space, repo, collection, r.rkey) });
-    }));
-  }));
-  return { writers: who, records: out };
+/* ---------- your own records in a group's space (on your own server) ---------- */
+// Records go as plain JSON: the library checks each value is one, and a field left undefined isn't.
+const plain = (collection, record) => JSON.parse(JSON.stringify({ ...record, $type: collection }));
+async function writing(session, space, collection, rkey, write){
+  try {
+    const s = await stateFor(session, space), value = plain(collection, write.record);
+    const res = await write.send(s.client, value);
+    const cid = res?.body?.cid || null;
+    // What's written is part of what this person has read, until the next read says otherwise.
+    const k = keyOf(session.did, collection, rkey);
+    if (write.del) s.recs.delete(k); else s.recs.set(k, { repo: session.did, collection, rkey, value, cid });
+    return { uri: recordUri(space, session.did, collection, rkey), cid };
+  } catch (e) { throw explain(e); }
 }
-
-/* ---------- your own records in a group's space (on your own PDS) ---------- */
-async function own(session, method, body){
-  const r = await session.fetchHandler('/xrpc/com.atproto.space.' + method, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  if (!r.ok) {
-    const e = await failure(r, method + 'Failed');
-    if (r.status === 404 || r.status === 501) throw new SpaceError('NoSpaces', 'Your account’s server doesn’t do spaces yet', e.detail);
-    throw e;
-  }
-  return r.json().catch(() => ({}));
-}
-export const putOwn = (session, space, collection, rkey, record) => own(session, 'putRecord', { space, repo: session.did, collection, rkey, validate: false, record: { $type: collection, ...record } });
-export const createOwn = (session, space, collection, record) => own(session, 'createRecord', { space, repo: session.did, collection, validate: false, record: { $type: collection, ...record } });
-export const deleteOwn = (session, space, collection, rkey) => own(session, 'deleteRecord', { space, repo: session.did, collection, rkey });
+export const createOwn = (session, space, collection, record) => { const rkey = tid(); return writing(session, space, collection, rkey, { record, send: (c, v) => c.createRecord(v, rkey, { validate: false }) }); };
+export const putOwn = (session, space, collection, rkey, record) => writing(session, space, collection, rkey, { record, send: (c, v) => c.putRecord(v, rkey, { validate: false }) });
+export const deleteOwn = (session, space, collection, rkey) => writing(session, space, collection, rkey, { record: {}, del: true, send: c => c.deleteRecord(collection, rkey) });
 
 /* ---------- the group host's methods ---------- */
+// Service auth: a token your own server signs, good for a few minutes, for one method and for the
+// host's `#atgrp` service. Kept per method until it's nearly run out.
+const tokens = new Map();
+const LIFETIME = 300, MARGIN = 30e3;
 async function serviceAuth(session, lxm){
-  const r = await session.fetchHandler(`/xrpc/com.atproto.server.getServiceAuth?aud=${encodeURIComponent(AUD)}&lxm=${encodeURIComponent(lxm)}`);
-  if (!r.ok) throw await failure(r, 'ServiceAuthRefused');
-  return (await r.json()).token;
+  const id = session.did + ' ' + lxm, held = tokens.get(id);
+  if (held && held.until - MARGIN > Date.now()) return held.token;
+  const exp = Math.floor(Date.now() / 1000) + LIFETIME;
+  const r = await session.fetchHandler(`/xrpc/com.atproto.server.getServiceAuth?${new URLSearchParams({ aud: HOST_AUD, lxm, exp: String(exp) })}`);
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw explain({ error: body.error, status: r.status, message: body.message });
+  tokens.set(id, { token: body.token, until: exp * 1000 });
+  return body.token;
 }
-/** A host method, as the signed-in person. */
-export async function callHost(session, method, { body, params } = {}){
-  const lxm = `${NS}.${method}`, url = new URL(`${HOST}/xrpc/${lxm}`);
-  for (const [k, v] of Object.entries(params || {})) if (v != null) url.searchParams.set(k, v);
-  const headers = { accept: 'application/json' };
-  if (session) headers.authorization = 'Bearer ' + await serviceAuth(session, lxm);
-  if (body) headers['content-type'] = 'application/json';
-  const res = await fetch(url, { method: body ? 'POST' : 'GET', headers, body: body ? JSON.stringify(body) : undefined });
-  if (!res.ok) throw await failure(res, method + 'Failed');
-  return res.json().catch(() => ({}));
+const STALE = new Set(['JwtExpired', 'ExpiredToken', 'BadJwtSignature']);
+/** A method of the group host (`org.atgrp.…`), as the signed-in person. */
+export async function callHost(session, lxm, { params } = {}){
+  const url = new URL(`${GROUP_HOST.origin}/xrpc/${lxm}`);
+  for (const [k, v] of Object.entries(params || {})) if (v != null) url.searchParams.set(k, String(v));
+  for (let tries = 0; ; tries++) {
+    const res = await fetch(url, { headers: { accept: 'application/json', authorization: 'Bearer ' + await serviceAuth(session, lxm) } });
+    const body = await res.json().catch(() => ({}));
+    if (res.ok) return body;
+    if (res.status === 401 && STALE.has(body.error) && !tries) { tokens.delete(session.did + ' ' + lxm); continue; }
+    throw explain({ error: body.error, status: res.status, message: body.message });
+  }
 }
+
+export { authorityOf };

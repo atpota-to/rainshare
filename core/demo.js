@@ -9,15 +9,16 @@ import { repoPageOf, knotlessIssueSubject, knotlessPage } from './subjects.js';
 import { PROFILE, SEED, TAKE, DELIVERY, COMMENT } from './ns.js';
 import * as R from './records.js';
 import { closeness } from './circle.js';
+import { boardOf } from './spaces.js';
 import { shown } from './source.js';
 import { talksOn, fromForge } from './comments.js';
 
 const ME = 'did:example:you';
 const day = 864e5, ago = n => new Date(Date.now() - n).toISOString();
 const sq = kind => `${SEED}#${kind}`;
-const GROUP = { did: 'did:example:spineclub', handle: 'spineclub.example', name: 'Spine Club', memberCount: 14, space: 'at://did:example:spineclub/space/dev.rainshare.board/rainshare' };
-// A second group of yours that has no Rainshare space yet, so "Add it" has something to do.
-const HACKERS = { did: 'did:example:hackers', handle: 'hackers.example', name: 'Weekend Hackers', memberCount: 38, space: 'at://did:example:hackers/space/dev.rainshare.board/rainshare' };
+const GROUP = { did: 'did:example:spineclub', handle: 'spineclub.example', name: 'Spine Club', memberCount: 14, space: boardOf('did:example:spineclub') };
+// A second group of yours that has no Rainshare space yet, so asking an admin to add it has somewhere to show.
+const HACKERS = { did: 'did:example:hackers', handle: 'hackers.example', name: 'Weekend Hackers', memberCount: 38, space: null, canAdd: true };
 const GROUPS = { [GROUP.did]: GROUP, [HACKERS.did]: HACKERS };
 
 const PEOPLE = {
@@ -299,9 +300,10 @@ export function createDemoSource({ store = null, me: meOverride = null, groups =
     },
     forget(){},
     reset(){ store?.set('rainshare', null); Object.assign(state, { preferences: null, follows: false, profile: MY_PROFILE, hidden: groups ? ['budget'] : [], share: groups ? [GROUP.did] : [], mine: [], takes: [], deliveries: [], comments: [], removed: [], edits: {}, added: [], vouches: MY_VOUCHES }); },
-    groups: () => Promise.resolve(!groups ? [] : [GROUP, { ...HACKERS, space: state.added.includes(HACKERS.did) ? HACKERS.space : null, canAdd: true }]),
+    groups: () => Promise.resolve(!groups ? [] : [GROUP, HACKERS]),
+    group: who => Promise.resolve([GROUP, HACKERS].find(g => g.did === who || g.handle === String(who).replace(/^@/, '').toLowerCase()) ? (g => ({ did: g.did, handle: g.handle, name: g.name, memberCount: g.memberCount, mine: groups ? g : null }))([GROUP, HACKERS].find(g => g.did === who || g.handle === String(who).replace(/^@/, '').toLowerCase())) : null),
+    boardOf: did => !groups ? null : did === GROUP.did ? { status: 'open' } : did === HACKERS.did ? { status: 'missing' } : null,
     reach: () => Promise.resolve({ following: 312, followers: 1204, mutuals: 84 }),
-    addToGroup: async did => { if (!state.added.includes(did)) state.added.push(did); save(); return pause(GROUPS[did]?.space || `at://${did}/space/dev.rainshare.board/rainshare`); },
     lists: () => Promise.resolve([{ uri: 'at://did:example:you/app.bsky.graph.list/trusted', name: 'People whose agents I trust', count: 12 }]),
     tangledRepos: () => Promise.resolve([{ uri: 'at://did:example:garden/org.tangled.repo.manifest/self', name: 'garden', repoDid: 'did:example:garden', url: 'https://tangled.org/you.example/garden', description: 'My little static site generator' }]),
     tangledIssues: () => Promise.resolve([

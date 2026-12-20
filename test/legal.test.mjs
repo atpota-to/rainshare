@@ -9,7 +9,7 @@ import { LEGAL, TERMS, PRIVACY, LEGAL_VERSION, SAFETY, ASKING, PROVIDER, OPERATO
 import { renderMarkdown } from '../core/markdown.js';
 import { known, reroute } from '../core/route.js';
 import { APPVIEW, RELAYS, PLC, CONSTELLATION } from '../core/net.js';
-import { COLLECTIONS, MODERATOR } from '../core/ns.js';
+import { COLLECTIONS, MODERATOR, GROUP_HOST } from '../core/ns.js';
 import { LEDGER } from '../core/agreement.js';
 import { COLLECTIONS as INDEXED } from '../indexer/src/records.js';
 import { FLUSH_MS } from '../indexer/src/indexer.js';
@@ -106,6 +106,10 @@ test('the Privacy Policy names every service the code asks, and everything kept 
   assert.ok(PLC.includes('plc.directory') && /PLC directory/.test(all));
   assert.ok(CONSTELLATION.includes('constellation.microcosm.blue') && /Constellation, run by microcosm\.blue/.test(all));
   for (const name of ['GitHub', 'Tangled', 'knotless', 'Slingshot', 'Vercel Web Analytics', 'session.json']) assert.ok(all.includes(name), name);
+  // The group host (GROUP_HOST), asked only with your groups ticked and for a group's page, and
+  // what a group's members-only board is: in your account, read by members, and not in our copy.
+  assert.ok(GROUP_HOST.origin === 'https://canopy.site' && /the group host, canopy\.site, if you sign in with your groups/.test(all));
+  for (const says of [/only the group’s members can read it/, /The group’s admins and moderators can read what’s there/, /they aren’t in our copy of Rainshare’s records/, /whether you last chose to sign in with your groups/]) assert.match(all, says);
   // What a page view counts is its path alone: the page says so, and src/main.js does it.
   assert.match(all, /without anything after a `\?` or `#`/);
   assert.match(readFileSync(new URL('../src/main.js', import.meta.url), 'utf8'), /inject\(\{ beforeSend\(e\)\{[^\n]*u\.origin \+ u\.pathname/);
@@ -131,7 +135,7 @@ test('the Privacy Policy names every service the code asks, and everything kept 
   assert.match(PRIVACY.lead, /already public in the accounts they’re in\. Our copy is still a copy that we hold/);
   assert.doesNotMatch(all, /keeps almost nothing|The one record/);
   // Every key the site keeps in the browser. A new one belongs in the policy's list too, then here.
-  const KEYS = ['rs:accept-vouch', 'rs:agreed', 'rs:board-seen:', 'rs:board-sort', 'rs:forge-said', 'rs:garden-seen:', 'rs:kept', 'rs:messages-asked:', 'rs:mode', 'rs:notices-seen:', 'rs:prefs:', 'rs:signin', 'rs:signin-again', 'rs:signin-skip', 'rs:stage-seen:', 'rs:up-later', 'rs:waiting-later', 'rs:welcomed:'];
+  const KEYS = ['rs:accept-vouch', 'rs:agreed', 'rs:board-seen:', 'rs:board-sort', 'rs:forge-said', 'rs:garden-seen:', 'rs:kept', 'rs:messages-asked:', 'rs:mode', 'rs:notices-seen:', 'rs:prefs:', 'rs:signin', 'rs:signin-again', 'rs:signin-groups', 'rs:signin-skip', 'rs:stage-seen:', 'rs:up-later', 'rs:waiting-later', 'rs:welcomed:'];
   const found = new Set();
   for (const dir of ['../ui/', '../src/', '../core/', '../public/']) for (const f of readdirSync(new URL(dir, import.meta.url)).filter(f => f.endsWith('.js')))
     for (const [, k] of readFileSync(new URL(dir + f, import.meta.url), 'utf8').matchAll(/['"`](rs:[a-z:-]+)['"`]/g)) if (k !== 'rs:') found.add(k);

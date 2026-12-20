@@ -13,7 +13,8 @@ export const MODERATION = NS + '.moderation';
 // account that publishes the lexicons (OWNER in ../lexicons/compat.mjs). Named by its DID, never
 // its handle, so a new handle or a move to another server doesn't change whose word counts.
 export const MODERATOR = 'did:plc:cmkittusvczhnei4gjt3asiv';
-// The space type a group's Rainshare lives in (its private seeds, takes, deliveries and profiles).
+// The space type a group's Rainshare lives in (its private seeds, takes, deliveries, comments
+// and profiles). A group has one, keyed `self` (./spaces.js), which an admin of the group adds.
 export const BOARD = NS + '.board';
 // Where Rainshare lives: every link it writes starts here (an ask's page in a brief, the link an
 // agent hands back, a Bluesky post, the CLI's install line, the link preview). It's the
@@ -87,11 +88,20 @@ export const USERINPUT_FULL = ['space', 'discussion', 'reply', 'upvote', 'downvo
 // the board (an app.userinput.member record in the owner's repo, which the feedback page can
 // write), so this list says whose sign-in asks, not whose word counts.
 export const BOARD_MODERATORS = [[MODERATOR, HANDLE], ['did:plc:gq4fo3u6tqzzdkjlwzpb23tj', 'dame.is']];
-// Private seeds in a group's space. Spaces are still an alpha on the group host, so for now
-// every seed is public: sign-in asks only for Rainshare's own records, and the app shows
-// groups as coming. Turning this on brings back everything private (src/scope.js, the
-// "Private, in a group" choice, "only my groups" on a profile, and groups in the example).
-export const GROUPS = false;
+// Private seeds in a group's space: Atmosphere Groups (https://atmospheregroups.org/spec/),
+// whose spaces only the group's members can read. It's opt-in at sign-in ("Your groups", in
+// ../src/signin.js), so nobody else's sign-in asks for spaces. Turning this off takes it all
+// away again (../src/scope.js, the "Only its members" choice when asking, a group's board,
+// "only my groups" on a profile, and groups in the example).
+export const GROUPS = true;
+// The group host Rainshare asks about your groups: canopy.site, which hosts Atmosphere Groups.
+// Its DID names an `#atgrp` service, which is what your own server signs service auth for.
+// (The spec has no method for listing someone's groups; canopy.site's own does, so for now
+// it's the one host Rainshare finds groups on.)
+export const GROUP_HOST = { origin: 'https://canopy.site', did: 'did:web:canopy.site' };
+// Groups Rainshare knows by name, for a link to their board (/group/<handle>) and for asking
+// them about you when the host won't list your groups. [DID, handle, name]
+export const KNOWN_GROUPS = [['did:plc:abqp36iodrdpajuied3h3spq', 'simcluster.canopy.site', 'simcluster']];
 // Set aside for now, to keep Rainshare simple while it's early. Each is still in the records
 // (old records keep theirs, and nothing is deleted), and turning one on brings it all back:
 //   audience     the "Who's it for?" step when asking, and that line on an ask's page. New asks

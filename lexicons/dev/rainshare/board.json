@@ -1,0 +1,19 @@
+{
+  "lexicon": 1,
+  "id": "dev.rainshare.board",
+  "defs": {
+    "main": {
+      "type": "space",
+      "key": "literal:self",
+      "title": "Rainshare board",
+      "description": "A group's own Rainshare board: asks for help from its members, the notes that someone's agent is working on one, the work turned in, comments, and members' Rainshare profiles. One per group, keyed self. An admin of the group adds it, and its members read and write it. Each record is in its author's own repo, inside the space. The group takes something out with a com.atproto.label.record (!takedown or !hide) in its own repo, in the same space.",
+      "collections": [
+        "dev.rainshare.seed",
+        "dev.rainshare.take",
+        "dev.rainshare.delivery",
+        "dev.rainshare.comment",
+        "dev.rainshare.profile"
+      ]
+    }
+  }
+}

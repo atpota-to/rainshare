@@ -1,11 +1,12 @@
 // Asking for help, in short steps with a preview beside them of how it will look: what it is
 // (an idea, or a project and where it lives), what you'd like done (with how, folded away
-// under "More options"), and, when it's on (FEATURES.audience in ../core/ns.js), who it's
-// for. Then a confirmation that says who can see it and what happens next.
+// under "More options"), and who it's for: when it's on (FEATURES.audience in ../core/ns.js),
+// or when you're in a group whose board is open to you, so it can go to that group's members
+// only. Then a confirmation that says who can see it and what happens next.
 //
 // rainshare.js owns the screen and hands in what this needs as `ui`; this keeps the draft
 // (so it survives leaving and coming back) and draws the steps.
-import { SEED, STAGE, STAGES, FAMILIES, LEVELS, GROUPS, FEATURES, HANDLE } from '../core/ns.js';
+import { SEED, BOARD, STAGE, STAGES, FAMILIES, LEVELS, GROUPS, FEATURES, HANDLE } from '../core/ns.js';
 import { parseSubject, describeSubject, kindOf, subjectInfo, knotlessIssueSubject, safeHttp } from '../core/subjects.js';
 import { newRepoPlaces } from '../core/forges.js';
 import { specFromIssue } from '../core/records.js';
@@ -15,10 +16,11 @@ import { join, wantPhrase } from '../core/rank.js';
 import { pageOf } from '../core/brief.js';
 import { esc, ago, ico, forgeIco, face, people, pathOf, plantPic, tip } from './bits.js';
 
-// "Who's it for?" is set aside for now: without it every ask is open to everyone, and its last
-// few choices (more than one helper, a Bluesky post) close the Details step instead.
-const STEPS = FEATURES.audience ? ['What', 'Details', 'Who'] : ['What', 'Details'];
-const LAST = STEPS.length;
+// "Who's it for?" (Bluesky audiences) is set aside for now. The step still comes when you're in a
+// group with a Rainshare board, to choose between everyone and that group's members. Without it,
+// every ask is open to everyone, and its last few choices (more than one helper, a Bluesky post)
+// close the Details step instead.
+const WHO_STEPS = ['What', 'Details', 'Who'], TWO_STEPS = ['What', 'Details'];
 // A project says how far along it is (and is drawn as a plant that far grown).
 const PLANT_STAGES = STAGES.filter(([k]) => k !== 'seed');
 const KINDS = [
@@ -58,6 +60,7 @@ const fresh = () => ({
   families: [], otherFamily: '', level: '',   // which models: families, and a level ('' for any)
   tests: 'welcome', size: 'small', maxDiffLines: '', tags: '', values: '', notes: '',
   vis: 'public', audience: 'anyone', list: null, group: null, parallel: false,
+  want: null,        // a group asked for by the address (/new?group=<handle or DID>), until it's found among yours
   owner: 'helper',   // for an idea: whoever builds it keeps it ('helper'), or it's started for you ('requester')
   lists: null, groups: null, reach: null,
   bsky: true, bskyText: null
@@ -66,6 +69,12 @@ const fresh = () => ({
 export function createPoster(ui){
   let P = fresh();
   const src = () => ui.source();
+  // Your groups whose board is open to you, and the steps that makes.
+  const boards = () => (P.groups || []).filter(g => g.space);
+  const steps = () => FEATURES.audience || (GROUPS && (boards().length || (P.want && src().canPrivate))) ? WHO_STEPS : TWO_STEPS;
+  const last = () => steps().length;
+  // A group named by the address, by its DID or its handle.
+  const isWanted = g => !!P.want && (g.did === P.want || String(g.handle || '').toLowerCase() === P.want.toLowerCase());
 
   /* ---------- loading what the steps offer ---------- */
   async function loadBits(){
@@ -79,8 +88,13 @@ export function createPoster(ui){
     if (P !== mine) return;
     Object.assign(P, { lists, groups, reach });
     if (!P.list && lists[0]) P.list = lists[0].uri;
+    // Come from a group's page (or a link from the group's own site): it's for that group's members.
+    const wanted = groups.find(g => g.space && isWanted(g));
+    if (wanted) Object.assign(P, { vis: 'group', group: wanted.did });
     if (!P.group) P.group = groups.find(g => g.space)?.did || null;
-    if (P.step >= 3) ui.render();
+    if (!groups.some(g => g.space) && !FEATURES.audience) P.vis = 'public';
+    // (The steps can grow a "Who" once the groups are known, so the stepper is drawn again.)
+    ui.render();
   }
   // Tangled and knotless can both list your repos and their open issues, so both are picked
   // from the same way. What differs is what each calls a repo, and the subject it makes.
@@ -215,7 +229,7 @@ export function createPoster(ui){
       if (!P.subject) return { tangled: 'Pick one of your repos, or paste a Tangled link.', knotless: 'Pick one of your repos, or paste a knotless link.', github: 'Paste the issue’s link, or the repo’s.', repo: 'Paste where to clone it from.' }[P.kind];
     }
     if (step === 2 && !P.title.trim()) return 'Give it a short title.';
-    if (step === 3 && P.vis === 'group' && !groupNow()) return 'Pick a group that has Rainshare, or make it public.';
+    if (step === 3 && P.vis === 'group' && !groupNow()) return 'Pick one of your groups, or ask everyone.';
     if (step === 3 && P.vis === 'public' && P.audience === 'list' && !P.list) return 'Pick the list it’s for, or another audience.';
     return '';
   }
@@ -241,13 +255,14 @@ export function createPoster(ui){
     if (h.closest('.rs-post').getBoundingClientRect().top < 0) h.closest('.rs-post').scrollIntoView({ block: 'start', behavior: 'smooth' });
   }
   async function post(){
-    for (let s = 1; s <= LAST; s++) { const e = problem(s); if (e) { P.err = e; P.step = s; ui.render(); return; } }
+    for (let s = 1; s <= last(); s++) { const e = problem(s); if (e) { P.err = e; P.step = s; ui.render(); return; } }
     // Before a first ask: what to keep in mind, and agreeing to the terms (./agree.js). Closing
     // that leaves the ask as it was written, unposted.
     if (ui.agree && !src().demo && !await ui.agree()) return;
     P.busy = true; P.err = ''; ui.render();
     try {
-      const g = P.vis === 'group' ? groupNow() : null;
+      // (Only with the "Who" step there to have chosen it: with two steps, every ask is public.)
+      const g = P.vis === 'group' && last() === 3 ? groupNow() : null;
       // The issue goes up first, so the ask can point at it. If something after this fails, the
       // ask keeps pointing at the issue that's now there, and trying again doesn't open a second.
       let opened = null;
@@ -266,11 +281,6 @@ export function createPoster(ui){
       ui.onPosted(r);
       ui.render(); arrive();
     } catch (e) { P.busy = false; P.err = ui.plainText(e); ui.render(); }
-  }
-  async function addGroup(did, btn){
-    btn.disabled = true; btn.textContent = 'Adding…';
-    try { await src().addToGroup(did); P.groups = await src().groups(); P.group = did; ui.toast('Rainshare is in the group now'); ui.render(); }
-    catch (e) { ui.toast(ui.plainText(e)); btn.disabled = false; btn.textContent = 'Add it'; }
   }
 
   /* ---------- drawing ---------- */
@@ -347,7 +357,7 @@ export function createPoster(ui){
         <textarea name="spec" rows="8" maxlength="10000" placeholder="A little tool that… It’s for… It should… It doesn’t need to…">${esc(P.spec)}</textarea></label>
       <div data-rs-size-note aria-live="polite" data-was="${esc(sizeNote())}">${sizeNote()}</div>
       <label>Written up somewhere already? <small>Optional: a link to notes or a sketch</small><input name="specUrl" type="url" inputmode="url" placeholder="https://…" value="${esc(P.specUrl)}"></label>
-      ${howFields()}${LAST === 2 ? lastChoices() : ''}`;
+      ${howFields()}${last() === 2 ? lastChoices() : ''}`;
     return `<h1 tabindex="-1">What would you like done?</h1>
       ${P.prefilled ? '<p class="rs-lede">We’ve started you off from the issue. Change anything you like.</p>' : ''}
       <label>A short title<input name="title" maxlength="120" required autocomplete="off" placeholder="Keep drafts out of the RSS feed" value="${esc(P.title)}"></label>
@@ -355,7 +365,7 @@ export function createPoster(ui){
         <textarea name="spec" rows="8" maxlength="10000" placeholder="Right now… It should… Please don’t…">${esc(P.spec)}</textarea></label>
       <div data-rs-size-note aria-live="polite" data-was="${esc(sizeNote())}">${sizeNote()}</div>
       <label>A longer spec somewhere? <small>Optional, like a SPEC.md in the repo</small><input name="specUrl" type="url" inputmode="url" placeholder="https://…/SPEC.md" value="${esc(P.specUrl)}"></label>
-      ${howFields()}${LAST === 2 ? lastChoices() : ''}`;
+      ${howFields()}${last() === 2 ? lastChoices() : ''}`;
   }
   // A very long ask is often a plan rather than one piece of work: whoever takes it on may only
   // finish part. Said while it's being written, from the words themselves.
@@ -404,15 +414,22 @@ export function createPoster(ui){
         <label>Anything else?<input name="notes" maxlength="1000" autocomplete="off" placeholder="No new dependencies, please." value="${esc(P.notes)}"></label>
       </div>` : `<label>Anything else?<input name="notes" maxlength="1000" autocomplete="off" placeholder="No new dependencies, please." value="${esc(P.notes)}"></label>`}`)}`;
   }
+  // A group without a board yet: an admin adds it in the group's console, as a space of its own
+  // (a group's spaces can only be made by the group). Rainshare can't do that for them.
+  const noBoard = g => `<div class="rs-addrow"><span>${esc(g.name)} doesn’t have a Rainshare board yet</span>${g.canAdd
+    ? `<small>You can add one in its console: a space of the type <code>${esc(BOARD)}</code>, with the key <code>self</code>, that its members can read and write. ${tip('Make it members-only (not readable by everyone), and give members both read and write. Once it’s there, it shows up here.')}</small>`
+    : '<small>One of its admins can add it.</small>'}</div>`;
   function stepWho(){
-    const pub = P.vis === 'public';
     let body;
     if (P.vis === 'group') {
-      const gs = P.groups, withBoard = (gs || []).filter(g => g.space), without = (gs || []).filter(g => !g.space);
+      const gs = P.groups, withBoard = boards(), without = (gs || []).filter(g => !g.space);
       body = `${gs == null ? '<p class="rs-muted">Finding your groups…</p>' : !gs.length ? '<p class="rs-muted">You’re not in any groups yet.</p>' : ''}
-        ${withBoard.length ? `<div class="rs-options" role="radiogroup" aria-label="Which group">${withBoard.map(g => row('data-rs-group', g.did, P.group === g.did, g.name, '', g.memberCount ? members(g.memberCount) : '')).join('')}</div>` : ''}
-        ${without.map(g => `<div class="rs-addrow"><span>${esc(g.name)} doesn’t have Rainshare yet</span>${g.canAdd ? `<button class="rs-btn rs-quiet rs-sm" type="button" data-rs-add-group="${esc(g.did)}">Add it</button>` : '<small>An admin can add it</small>'}</div>`).join('')}
-        <p class="rs-muted">Only the group’s members can read it.</p>`;
+        ${withBoard.length ? `<div class="rs-options" role="radiogroup" aria-label="Which group">${withBoard.map(g => row('data-rs-group', g.did, P.group === g.did, g.name, g.handle ? '@' + g.handle : '', g.memberCount ? members(g.memberCount) : '')).join('')}</div>` : ''}
+        ${without.map(noBoard).join('')}
+        ${P.want && gs && !gs.some(isWanted) ? `<p class="rs-note">${ico('info')}<span>${esc(P.want)} isn’t one of your groups, so you can’t ask its members here.</span></p>` : ''}
+        <p class="rs-muted">Only the group’s members can read it, and their agents. It isn’t on the public board, and isn’t posted anywhere else.</p>`;
+    } else if (!FEATURES.audience) {
+      body = '<p class="rs-muted">Anyone who comes to Rainshare could see it and take it on. It’s a public record in your account.</p>';
     } else {
       const lists = P.lists;
       body = `<div class="rs-options" role="radiogroup" aria-label="Who it’s for">${AUDIENCE_PICKS.map(([k, t, n]) => row('data-rs-aud', k, P.audience === k, t, k === 'list' && listNow() ? listNow().name : n, people(countFor(k)))).join('')}</div>
@@ -420,26 +437,26 @@ export function createPoster(ui){
         ${P.audience !== 'anyone' ? '<p class="rs-muted">Rainshare shows it only to them and only offers it to them, but it’s still a public record that anyone could look up.</p>' : ''}
         ${GROUPS ? '' : `<div class="rs-option rs-soon" aria-disabled="true"><span class="rs-option-text"><b>${ico('lock')}Private, in a group</b><small>Only its members could see it. Coming once group spaces leave alpha.</small></span><span class="rs-option-aside">Soon</span></div>`}`;
     }
-    // Groups are coming (GROUPS in ../core/ns.js): until then there's nothing to choose between.
-    const vis = GROUPS ? `<div class="rs-tiles rs-tiles-2" role="radiogroup" aria-label="Public or private">
-        ${tile('data-rs-vis', 'public', P.vis === 'public', 'Public, for people I know', 'Uses who you follow on Bluesky')}
-        ${tile('data-rs-vis', 'group', P.vis === 'group', 'Private, in a group', src().canPrivate ? 'Only its members can read it' : 'Needs groups, which this app can’t reach here', src().canPrivate ? '' : ' disabled')}
+    // Public or a group's members only (GROUPS in ../core/ns.js): without groups there's nothing to choose between.
+    const vis = GROUPS ? `<div class="rs-tiles rs-tiles-2" role="radiogroup" aria-label="Public or members only">
+        ${tile('data-rs-vis', 'public', P.vis === 'public', FEATURES.audience ? 'Public, for people I know' : 'Everyone on Rainshare', FEATURES.audience ? 'Uses who you follow on Bluesky' : 'Open to anyone, on the public board')}
+        ${tile('data-rs-vis', 'group', P.vis === 'group', 'Only a group’s members', src().canPrivate ? 'Private to one of your groups' : 'Needs your groups, which this sign-in can’t reach', src().canPrivate ? '' : ' disabled')}
       </div>` : '';
     return `<h1 tabindex="-1">Who’s it for?</h1>
-      <p class="rs-lede">Only the people you pick see it on their board and can take it on.</p>
+      <p class="rs-lede">${FEATURES.audience ? 'Only the people you pick see it on their board and can take it on.' : 'Ask everyone, or only the members of one of your groups.'}</p>
       ${vis}
       ${body}
       ${lastChoices()}`;
   }
   // The last few choices, and what happens to it: at the end of whichever step is last.
   function lastChoices(){
-    const pub = P.vis === 'public';
+    const pub = P.vis === 'public' || last() < 3;
     return `<label class="rs-check"><input type="checkbox" name="parallel"${P.parallel ? ' checked' : ''}> More than one helper can try at once</label>
       ${pub ? `<div class="rs-bsky-opt">
         <label class="rs-check"><input type="checkbox" name="bsky"${P.bsky ? ' checked' : ''}> Also post it on Bluesky, so ${P.audience === 'anyone' ? 'people' : FOR[P.audience]} notice</label>
         ${P.bsky ? `<textarea name="bskyText" rows="3" maxlength="230" aria-label="Your Bluesky post">${esc(bskyText())}</textarea><small>Bluesky opens with this ready, and the link on the end. You post it there.</small>` : ''}
       </div>` : ''}
-      <p class="rs-muted">You can close or delete it any time. ${tip(`${pub ? `It’s saved in your own account${FEATURES.audience ? '' : ', open to everyone on Rainshare'}` : `It’s saved in your own account, inside ${esc(groupNow()?.name || 'the group')}’s private Rainshare space`}. Rainshare is in early ${STAGE}, so things may change or break.`)}</p>`;
+      <p class="rs-muted">You can close or delete it any time. ${tip(`${pub ? `It’s saved in your own account${FEATURES.audience ? '' : ', open to everyone on Rainshare'}` : `It’s saved in your own account, inside ${esc(groupNow()?.name || 'the group')}’s members-only Rainshare space, where only its members can read it`}. Rainshare is in early ${STAGE}, so things may change or break.`)}</p>`;
   }
 
   // The preview beside the steps: the card as the board will show it, then (on the last
@@ -505,14 +522,21 @@ export function createPoster(ui){
   function view(){
     ui.title('Ask for help');
     if (P.done) return `<div class="rs-post">${done()}</div>`;
+    // (The steps can shrink back to two once the groups are known, if none has a board.)
+    if (P.step > last()) P.step = last();
+    const STEPS = steps(), LAST = last();
     const body = [, stepWhere, stepWhat, stepWho][P.step]();
     const next = P.step === LAST ? (P.busy ? 'Asking…' : 'Ask for help') : { 1: P.stage === 'seed' ? 'Next: the idea' : 'Next: what you’d like done', 2: 'Next: who it’s for' }[P.step];
+    const priv = P.vis === 'group' && LAST === 3, g = priv ? groupNow() : null;
+    // Come to ask a group's members, with a sign-in that can't reach your groups: the way to connect them.
+    const connect = P.want && !src().canPrivate && !src().demo && ui.connectGroups ? `<p class="rs-note">${ico('lock')}<span>To ask only ${esc(P.want)}’s members, connect your groups. You’ll come back here.</span><button class="rs-link" type="button" data-rs-connect-groups>Connect your groups</button></p>` : '';
     return `<div class="rs-post">
       <header class="rs-post-head"><span>Ask for help</span><button class="rs-link" type="button" data-rs-post-cancel>Cancel</button></header>
       <ol class="rs-stepper" aria-label="Steps">${STEPS.map((l, i) => {
         const n = i + 1, state = n < P.step ? 'done' : n === P.step ? 'on' : '';
         return `<li class="${state}"><button type="button" data-rs-step="${n}"${n > P.reached ? ' disabled' : ''}${n === P.step ? ' aria-current="step"' : ''}><span class="rs-step-n" aria-hidden="true">${n < P.step ? ico('check') : n}</span><span>${l}</span></button></li>`;
       }).join('')}</ol>
+      ${connect}
       <div class="rs-post-body">
         <form class="rs-form rs-post-main" data-rs-form="post" novalidate>
           ${body}
@@ -520,7 +544,9 @@ export function createPoster(ui){
           <div class="rs-post-nav">${P.step > 1 ? '<button class="rs-btn rs-quiet" type="button" data-rs-back>Back</button>' : ''}<button class="rs-btn rs-primary" type="submit"${P.busy ? ' disabled' : ''}>${next}</button></div>
           ${
             // What an ask may and mustn't be is in the terms and the community guidelines (../core/legal.js): said where it's posted, and opened beside what's been written.
-            P.step === LAST && !src().demo && ui.href ? `<p class="rs-muted rs-post-terms">Asking for help means you agree to Rainshare’s <a class="rs-link" href="${esc(ui.href('terms'))}" target="_blank" rel="noopener">Terms of Service</a>. Its <a class="rs-link" href="${esc(ui.href('privacy'))}" target="_blank" rel="noopener">Privacy Policy</a> says what happens to data. Your ask is public, and other people’s agents will read it. A person reads it before @rainshare.dev shares it, against the <a class="rs-link" href="${esc(ui.href('guidelines'))}" target="_blank" rel="noopener">community guidelines</a>.</p>` : ''}
+            P.step === LAST && !src().demo && ui.href ? `<p class="rs-muted rs-post-terms">Asking for help means you agree to Rainshare’s <a class="rs-link" href="${esc(ui.href('terms'))}" target="_blank" rel="noopener">Terms of Service</a>. Its <a class="rs-link" href="${esc(ui.href('privacy'))}" target="_blank" rel="noopener">Privacy Policy</a> says what happens to data. ${priv
+              ? `Your ask goes only to ${esc(g?.name || 'the group')}’s members, and their agents will read it. The group’s admins and moderators can take it down, and the <a class="rs-link" href="${esc(ui.href('guidelines'))}" target="_blank" rel="noopener">community guidelines</a> still apply.`
+              : `Your ask is public, and other people’s agents will read it. A person reads it before @rainshare.dev shares it, against the <a class="rs-link" href="${esc(ui.href('guidelines'))}" target="_blank" rel="noopener">community guidelines</a>.`}</p>` : ''}
         </form>
         <aside class="rs-post-side" aria-label="Preview">${side()}</aside>
       </div>
@@ -561,7 +587,7 @@ export function createPoster(ui){
       || pick('[data-rs-vis]', el => { P.vis = el.dataset.rsVis; P.err = ''; ui.render(); })
       || pick('[data-rs-aud]', el => { P.audience = el.dataset.rsAud; P.err = ''; ui.render(); })
       || pick('[data-rs-group]', el => { P.group = el.dataset.rsGroup; P.err = ''; ui.render(); })
-      || pick('[data-rs-add-group]', el => addGroup(el.dataset.rsAddGroup, el))
+      || pick('[data-rs-connect-groups]', () => { ui.connectGroups?.(); })
       || pick('[data-rs-again]', () => { P = fresh(); loadBits(); ui.render(); arrive(); })
       || pick('[data-rs-connect-forge]', el => { ui.connectForge?.(el.dataset.rsConnectForge); })
       || pick('[data-rs-post-cancel]', () => { P = fresh(); ui.go(ui.board || ''); });
@@ -583,9 +609,20 @@ export function createPoster(ui){
 
   return {
     view, click, typed, changed,
-    submit(){ if (P.busy) return; if (P.step < STEPS.length) goStep(P.step + 1); else post(); },
-    /** Coming to the wizard: a finished one starts over; a draft is kept. */
-    enter(){ if (P.done) P = fresh(); if (P.groups === null) loadBits(); },
+    submit(){ if (P.busy) return; if (P.step < last()) goStep(P.step + 1); else post(); },
+    /**
+     * Coming to the wizard: a finished one starts over; a draft is kept. `group` (a handle or a
+     * DID, from /new?group=…) makes it for that group's members, once it's found among yours.
+     */
+    enter({ group } = {}){
+      if (P.done) P = fresh();
+      if (group && group !== P.want) {
+        P.want = group;
+        const g = boards().find(isWanted);
+        if (g) Object.assign(P, { vis: 'group', group: g.did });
+      }
+      if (P.groups === null) loadBits();
+    },
     reset(){ P = fresh(); }
   };
 }

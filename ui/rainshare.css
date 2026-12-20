@@ -1127,3 +1127,6 @@ a.rs-plot:hover{background:var(--rs-accent-soft)}
   .rs-shower,.rs-rained>.rs-was{display:none}
   .rs-comment.rs-fresh::after{animation-duration:1.2s}
 }
+
+/* Your groups, in Settings: one line each, the group's name leading to its board. */
+.rs-plain { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }

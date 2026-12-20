@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { known, reroute, closeTo, editDistance } from '../core/route.js';
 
 test('the addresses the app has', () => {
-  for (const sub of ['', 'board', 'new', 'me', 'settings', 'agents', 'feedback', 'releases', 'profile/did:plc:abc', 'profile/someone.example', 'seed/someone.example/3k1', 'seed/did:plc:abc/3k1', 'seed/s/YXQ6Ly9z']) assert.ok(known(sub), sub);
-  for (const sub of ['nope', 'seed', 'seed/someone.example', 'profile/a/b', 'u', 'u/did:plc:abc', 'u/a/b', 'seed/a/b/c', 'New', 'Board', 'board/x', 'agents/x', 'seed/s/not valid!']) assert.ok(!known(sub), sub);
+  for (const sub of ['', 'board', 'new', 'me', 'settings', 'agents', 'feedback', 'releases', 'profile/did:plc:abc', 'profile/someone.example', 'seed/someone.example/3k1', 'seed/did:plc:abc/3k1', 'seed/s/YXQ6Ly9z', 'group/simcluster.canopy.site', 'group/did:plc:abqp36iodrdpajuied3h3spq', 'group/@simcluster.canopy.site']) assert.ok(known(sub), sub);
+  for (const sub of ['nope', 'seed', 'seed/someone.example', 'profile/a/b', 'u', 'u/did:plc:abc', 'u/a/b', 'seed/a/b/c', 'New', 'Board', 'board/x', 'agents/x', 'seed/s/not valid!', 'group', 'group/', 'group/a/b', 'group/not a handle']) assert.ok(!known(sub), sub);
 });
 
 test('a link that was cut short, or picked something up on the way, still arrives', () => {

@@ -15,7 +15,9 @@
 //          The account is made there, and the host sends you back here signed in to it.
 //
 // The landing's two buttons open the dialog at the first step, saying what signing in is for.
-// Adding a forge to a sign-in you already have ("Connect Tangled") is the
+// "Your groups" (your groups' private boards: ../core/ns.js, GROUPS) is a tick box beside the
+// forges, unticked unless you ticked it last time here or came from a group's board.
+// Adding a forge or your groups to a sign-in you already have ("Connect Tangled") is the
 // second step on its own, and so is signing in again to a sign-in from before Rainshare asked
 // for what it asks for now ("Sign in again": ../src/main.js opens it). The signing in itself is
 // your server's (./oauth.js).
@@ -32,7 +34,7 @@ import { closeSoftly, swapStep } from '../ui/motion.js';
 // What's asked for, as it's said beside each tick box. Your server words the same list its own
 // way on the page it shows.
 // (And following @rainshare.dev, which every sign-in asks for too: it's only done when you switch its messages on.)
-const OWN = `Your asks, what you take on and your profile${GROUPS ? ', and your groups’ private asks' : ''}, and your posts and votes on Rainshare’s feedback board, kept in your own account, and following @${HANDLE} if you switch on its messages.`;
+const OWN = `Your asks, what you take on and your profile, and your posts and votes on Rainshare’s feedback board, kept in your own account, and following @${HANDLE} if you switch on its messages.`;
 // What a sign-in from before is short of (missingFrom in ./scope.js), as what it lets Rainshare do.
 const NEWER = {
   records: 'Keep your settings in your own account',
@@ -45,12 +47,17 @@ const ASKS = {
   tangled: ['Tangled', 'Issues, comments, pull requests and vouches, only when you say so.'],
   knotless: ['knotless', 'Issues, comments and pull requests, only when you say so.']
 };
+// Your groups, said the same way: what ticking it lets Rainshare do.
+const GROUPS_ASK = ['Your groups', 'Read the private boards of groups you’re in, and post and help on them. Only members can see what’s there.'];
 const OFFERED = Object.keys(ASKS).filter(f => FORGES.includes(f));
 const OUT = '<svg class="rs-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5M19 5l-8.5 8.5M11 6H7.5A2.5 2.5 0 0 0 5 8.5v8A2.5 2.5 0 0 0 7.5 19h8a2.5 2.5 0 0 0 2.5-2.5V13"/></svg>';
 const ON = '<svg class="rs-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>';
 
-// A forge someone unticked stays unticked the next time they sign in on this browser.
-const SKIP = 'rs:signin-skip';
+// A forge someone unticked stays unticked the next time they sign in on this browser, and
+// groups, once ticked, stay ticked.
+const SKIP = 'rs:signin-skip', WITH_GROUPS = 'rs:signin-groups';
+const groupsBefore = () => { try { return localStorage.getItem(WITH_GROUPS) === '1'; } catch (_) { return false; } };
+const setGroupsBefore = v => { try { v ? localStorage.setItem(WITH_GROUPS, '1') : localStorage.removeItem(WITH_GROUPS); } catch (_) {} };
 const skipped = () => { try { const v = JSON.parse(localStorage.getItem(SKIP)); return Array.isArray(v) ? v : []; } catch (_) { return []; } };
 const setSkipped = v => { try { v.length ? localStorage.setItem(SKIP, JSON.stringify(v)) : localStorage.removeItem(SKIP); } catch (_) {} };
 
@@ -159,7 +166,10 @@ function ensure(){
     if (e.target.closest('[data-si-go]')) return go();
   });
   // What's ticked stays ticked, and what isn't stays out, through "Not you?" and back.
-  dlg.addEventListener('change', e => { if (st && e.target.name === 'forge') st.want[e.target.checked ? 'add' : 'delete'](e.target.value); });
+  dlg.addEventListener('change', e => {
+    if (st && e.target.name === 'forge') st.want[e.target.checked ? 'add' : 'delete'](e.target.value);
+    if (st && e.target.name === 'groups') st.groups = e.target.checked;
+  });
   // Escape puts the list of accounts away first, and closes the dialog the next time, the same
   // way the ✕ does. (When the browser won't let it be held open, it's closed at once, as before.)
   dlg.addEventListener('cancel', e => {
@@ -191,6 +201,7 @@ const hostCard = (h, note = '') => `${face({ handle: domainOf(h), displayName: h
 const asks = () => `<fieldset class="si-asks">
         <legend>What Rainshare asks for</legend>
         <label class="si-ask"><input type="checkbox" checked disabled><span><b>Your Rainshare records <i>(required)</i></b><small>${esc(OWN)}</small></span></label>
+        ${GROUPS ? `<label class="si-ask"><input type="checkbox" name="groups"${st.groups ? ' checked' : ''}><span><b>${esc(GROUPS_ASK[0])}</b><small>${esc(GROUPS_ASK[1])}</small></span></label>` : ''}
         ${OFFERED.map(f => `<label class="si-ask"><input type="checkbox" name="forge" value="${f}"${st.want.has(f) ? ' checked' : ''}><span><b>Post to ${esc(ASKS[f][0])}</b><small>${esc(ASKS[f][1])}</small></span></label>`).join('')}
       </fieldset>`;
 
@@ -199,16 +210,17 @@ const asks = () => `<fieldset class="si-asks">
  *   handle, person  who's signing in, when that's known: it starts at "Is this you?"
  *   to              the path to come back to
  *   forges          which forges start ticked: all of them, less any unticked last time
- *   adding          a forge being added to the sign-in `person` already has
+ *   groups          whether "Your groups" starts ticked (it is if it was last time, whatever this says)
+ *   adding          a forge being added to the sign-in `person` already has, or 'groups'
  *   refreshing      what the sign-in `person` already has is short of (missingFrom in ./scope.js):
  *                   it says so, and signing in again asks for all of it
  *   making          for someone with no account: it starts at the hosts to make one with
  *   why             what signing in is for, said first ("Sign in, then pick something to help with.")
  */
-export function openSignIn({ handle = '', person = null, to = '/', forges = null, adding = null, refreshing = null, making = false, why = '' } = {}){
+export function openSignIn({ handle = '', person = null, to = '/', forges = null, groups = false, adding = null, refreshing = null, making = false, why = '' } = {}){
   ensure();
   const out = skipped();
-  st = { at: null, to, why, adding, refreshing: refreshing && !adding ? refreshing : null, want: new Set(forges || FORGES.filter(f => !out.includes(f))), turn: 0, who: null, person: null, did: null, host: null, blind: false, busy: false, offer: null, making: null, create: false };
+  st = { at: null, to, why, adding, refreshing: refreshing && !adding ? refreshing : null, want: new Set(forges || FORGES.filter(f => !out.includes(f))), groups: GROUPS && (groups || adding === 'groups' || groupsBefore()), turn: 0, who: null, person: null, did: null, host: null, blind: false, busy: false, offer: null, making: null, create: false };
   const who = person?.did || normalizeHandle(handle);
   // (Asked to open again while it was closing: it stays.)
   dlg.classList.remove('rs-closing');
@@ -246,7 +258,7 @@ function confirm(who, person = null){
   Object.assign(st, { turn: st.turn + 1, who, person, did: null, host: null, blind: false, busy: false, offer: null, making: null });
   const adding = st.adding, again = st.refreshing, newer = (again || []).map(k => NEWER[k]).filter(Boolean);
   paintStep('confirm', `<div class="si-step">
-      ${head(adding ? `Connect ${ASKS[adding]?.[0] || adding}` : again ? 'Sign in again' : 'Is this you?')}
+      ${head(adding === 'groups' ? 'Connect your groups' : adding ? `Connect ${ASKS[adding]?.[0] || adding}` : again ? 'Sign in again' : 'Is this you?')}
       ${again ? `<p class="si-lede">Rainshare does more than it did when you signed in. Say yes to it where your account lives${newer.length ? ', so it can:' : '.'}</p>${newer.length ? `<ul class="si-new">${newer.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}` : ''}
       <div class="si-card">${card(person || (isDid(who) ? { did: who } : { handle: who }))}</div>
       ${asks()}
@@ -360,11 +372,13 @@ async function go(){
   const mine = st;
   if (!mine || mine.busy || !(mine.host || mine.blind)) return;
   const forges = [...box.querySelectorAll('input[name="forge"]:checked')].map(i => i.value);
+  const groups = GROUPS && !!box.querySelector('input[name="groups"]:checked');
   setSkipped(FORGES.filter(f => !forges.includes(f)));
+  setGroupsBefore(groups);
   mine.busy = true; say(''); paintGo();
   try {
-    if (mine.making) await oauth.signIn(mine.making.url, mine.to, { forges, create: true });
-    else await oauth.signIn(mine.did || mine.who, mine.to, { forges });
+    if (mine.making) await oauth.signIn(mine.making.url, mine.to, { forges, groups, create: true });
+    else await oauth.signIn(mine.did || mine.who, mine.to, { forges, groups });
   }
   catch (e) {
     if (st !== mine) return;

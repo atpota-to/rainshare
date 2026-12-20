@@ -104,6 +104,13 @@ function compare(a, b, at, id, out){
     // Everything that can change on these is in FIXED.
     case 'string': case 'integer': case 'boolean': case 'bytes': case 'cid-link': case 'blob': case 'unknown': case 'token':
       return;
+    // A space (a group's board) may take more collections, never fewer: records already written
+    // into one it dropped would have nowhere to be. Its key is in FIXED.
+    case 'space': {
+      const now = new Set(b.collections || []);
+      for (const c of a.collections || []) if (!now.has(c)) out.push(`${at}: ${c} is no longer one of its collections`);
+      return;
+    }
     // A permission set says what a sign-in may do, not what a record looks like, so changing one
     // breaks no record. Each sign-in that asked for it gets the new one when its tokens refresh.
     case 'permission-set':

@@ -7,8 +7,9 @@
 //             (listReposByCollection); the records come from each person's own PDS; who
 //             they're for is checked against the Bluesky graph (getRelationships, lists).
 //   private   records in a group's Rainshare space, through `spaces` and `groups`, which
-//             the site supplies (src/spaces.js and the group host). Members only.
-import { PROFILE, SEED, TAKE, DELIVERY, COMMENT, PREFERENCES, MODERATION, MODERATOR, FOLLOW } from './ns.js';
+//             the site supplies (../src/spaces.js and the group host). Members only, and only
+//             what the group hasn't taken out with a label (./spaces.js).
+import { PROFILE, SEED, TAKE, DELIVERY, COMMENT, PREFERENCES, MODERATION, MODERATOR, FOLLOW, GROUP_HOST, KNOWN_GROUPS } from './ns.js';
 import { decisionsFrom, hiddenBy, keyOf, moderationRecord, subjectFrom, subjectOf, kindOf as subjectKind } from './moderation.js';
 import * as net from './net.js';
 import * as R from './records.js';
@@ -22,13 +23,11 @@ import { forgeIssue, forgeComment, forgePull, pullChoices, FORGE_SAID } from './
 import { circleOf, vouchFor, unvouch, evidenceFor, vouchesBy } from './vouch.js';
 import { tangledFollowsOf, followsOnTangled, knownFollowers } from './ties.js';
 import { feedbackWriter, createLocal } from './feedback.js';
+import { splitSpaceUri, takenOut, isTakenOut, standingFrom } from './spaces.js';
 
 const TTL = 60e3;
-/** A record URI inside a space: the space, then repo/collection/rkey. */
-export function splitSpaceUri(uri){
-  const m = String(uri || '').match(/^(at:\/\/.+)\/(did:[^/]+)\/([^/]+)\/([^/]+)$/);
-  return m && /\/space\//.test(m[1]) ? { space: m[1], repo: m[2], collection: m[3], rkey: m[4] } : null;
-}
+/** A record URI inside a space: the space, then repo/collection/rkey (./spaces.js). */
+export { splitSpaceUri };
 
 /**
  * Someone as Rainshare shows them: their Bluesky profile, with the name from their Rainshare
@@ -159,16 +158,47 @@ export function createSource({ agent = null, spaces = null, groups = null } = {}
     return out;
   }
 
-  // Your groups that have Rainshare, and what's in each one's space.
+  // Your groups that have Rainshare, and what's in each one's space: the groups you're a member of,
+  // each with its Rainshare's address (null where it hasn't one).
   const myGroups = () => memo('groups', async () => {
     if (!viewer || !groups) return [];
     const gs = await groups.mine();
-    return Promise.all(gs.map(async g => ({ ...g, ...(await groups.board(g.did).catch(e => ({ space: null, error: e }))) })));
-  });
+    const all = await Promise.all(gs.map(async g => ({ ...g, ...(await groups.board(g.did).catch(e => ({ space: null, member: true, error: e }))) })));
+    return all.filter(g => g.member !== false);
+  }, 5 * 60e3);
+  // Everything in a group's space, less what the group has taken out (and its own labels).
   const groupRecords = g => memo('space:' + g.space, async () => {
     const { records } = await spaces.read(g.space, [SEED, TAKE, DELIVERY, COMMENT, PROFILE]);
-    return records;
+    const out = takenOut(records, g.did);
+    return records.filter(r => r.repo !== g.did || r.collection !== 'com.atproto.label.record').filter(r => !isTakenOut(out, r.uri, r.repo));
   }, 20e3);
+  // How each of your groups' boards stood the last time it was read, for a group's page:
+  // did -> { status: 'open' | 'missing' | 'closed', why }.
+  const boards = new Map();
+  /**
+   * One group, for its page, by its DID or its handle: { did, handle, name, memberCount, mine },
+   * where `mine` is it as one of your groups (with its board's address) or null when it isn't one,
+   * or isn't known to be (groups not connected). Its name and size are what the group host shows
+   * anyone. Null if there's no such group.
+   */
+  async function group(who){
+    who = String(who || '').replace(/^@/, '').toLowerCase();
+    const known = KNOWN_GROUPS.find(([d, h]) => d === who || h === who);
+    const did = known ? known[0] : net.isDid(who) ? who : await net.resolveHandle(who).catch(() => null);
+    if (!did) return null;
+    const [mine, face] = await Promise.all([
+      viewer && groups ? myGroups().then(gs => gs.find(g => g.did === did) || null, () => null) : null,
+      fetch(`${GROUP_HOST.origin}/xrpc/org.atgrp.internal.getGroup?group=${encodeURIComponent(did)}`)
+        .then(r => r.ok ? r.json() : null).then(a => a ? standingFrom(a, did) : null).catch(() => null)
+    ]);
+    if (!mine && !face && !known) return null;
+    return {
+      did, handle: mine?.handle || face?.handle || known?.[1] || null,
+      name: mine?.name || face?.name || known?.[2] || who,
+      memberCount: mine?.memberCount ?? face?.memberCount ?? null,
+      mine
+    };
+  }
 
   // What points at each seed, leaving out anyone you block and anything Rainshare has hidden.
   // Comments are only read for one seed's page, so an item from the board has none attached
@@ -240,7 +270,8 @@ export function createSource({ agent = null, spaces = null, groups = null } = {}
     }));
 
     // Private: each of your groups with a Rainshare space.
-    const gs = await myGroups().catch(e => { notes.push('Your groups didn’t load.'); console.warn(e); return []; });
+    const gs = await myGroups().catch(e => { notes.push(e?.name === 'Denied' ? 'Your sign-in doesn’t reach your groups any more. Connect them again to see their boards.' : 'Your groups didn’t load.'); console.warn(e); return []; });
+    for (const g of gs.filter(g => !g.space)) boards.set(g.did, { status: 'missing' });
     for (const g of gs.filter(g => g.space)) {
       try {
         const fetched = await groupRecords(g), have = new Set(fetched.map(r => r.uri));
@@ -253,8 +284,19 @@ export function createSource({ agent = null, spaces = null, groups = null } = {}
         // A group copy of someone's profile is fuller than their public one, so it wins everywhere.
         for (const v of visible) if (profs.has(v.repo)) v.profile = { ...(v.profile || {}), ...profs.get(v.repo) };
         visible.push(...items);
+        boards.set(g.did, { status: 'open' });
       } catch (e) {
-        notes.push(e.name === 'NoSpaces' ? `Your account’s server doesn’t support private spaces yet, so ${g.name}’s private asks stay closed to you.` : `${g.name}’s private asks didn’t load.`);
+        // A group that hasn't added Rainshare isn't news on the board: its own page says so.
+        if (e.name === 'NoBoard') { boards.set(g.did, { status: 'missing' }); continue; }
+        const why = {
+          NoSpaces: `Your account’s server doesn’t do private spaces yet, so ${g.name}’s board stays closed to you.`,
+          NotMember: `${g.name} didn’t let you into its board. Only its members can open it.`,
+          Denied: `Your sign-in doesn’t reach ${g.name}’s board. Connect your groups again to open it.`,
+          AppNotAllowed: `${g.name} doesn’t let Rainshare into its space.`,
+          VersionSkew: `Your account’s server and ${g.name}’s host are on different versions of spaces, so its board stays closed for now.`
+        }[e.name] || `${g.name}’s board didn’t load.`;
+        boards.set(g.did, { status: 'closed', why, error: e.name });
+        notes.push(why);
         console.warn(e);
       }
     }
@@ -635,7 +677,9 @@ export function createSource({ agent = null, spaces = null, groups = null } = {}
     board, seed, profileOf, saveProfile, preferences, savePreferences, followsRainshare, followRainshare, plant, update, remove, take: takeOn, moreTime, drop, turnIn, comment, uncomment,
     forget: () => forget(),
     groups: () => myGroups(),
-    addToGroup: async did => { const space = await groups.add(did); forget('groups'); return space; },
+    group,
+    /** How a group's board stood when the board was last read: { status, why } or null. */
+    boardOf: did => boards.get(did) || null,
     lists: () => viewer ? net.listsOf(viewer) : Promise.resolve([]),
     /** Roughly how many people each audience reaches: { following, followers, mutuals }, any of them null. */
     reach: () => viewer ? memo('reach', async () => {

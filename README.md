@@ -237,6 +237,46 @@ a pull request merged) to work out where an ask stands. The board asks it about 
 once it's on screen, two at a time, and keeps the answers in the browser for half an hour. Nothing
 closes automatically: whether a pull request did the job is the asker's call.
 
+### Group boards
+
+A group can have a board that only its members see. Groups are
+[Atmosphere Groups](https://atmospheregroups.org/spec/), hosted at canopy.site for now
+(`GROUP_HOST` in `core/ns.js`), and a group's board is one of its spaces: the type
+`dev.rainshare.board`, key `self`, whose policy lets members read and write
+(`lexicons/dev/rainshare/board.json` lists its collections). An admin makes it once on
+canopy.site. Until then, the group's page on Rainshare tells its admins how.
+
+The records are the same ones, written into each member's own repo inside the space instead of
+the open part of their account, with the seed's audience naming the group. A space isn't on the
+relay or Jetstream, and Constellation doesn't see into it, so a group's board is read from the
+group's host instead: who has written (`writers`), then each of those repos from its own PDS,
+with `@atproto/lex-space` (`src/spaces.js`, with the pure parts in `core/spaces.js`).
+
+- **Signing in.** The sign-in box has a "your groups" checkbox. Ticked, sign-in also asks for the
+  group host's methods and the `space:` permissions for boards (`GROUP_SCOPES` in `src/scope.js`).
+  Unticked, sign-in asks for nothing about groups, and a group's page offers to connect them.
+- **Pages.** `/group/<handle>` is a group's board, or why you can't see it: signed out, groups not
+  connected, not a member, no board yet, or the host saying no. `/new?group=<handle>` asks its
+  members, with the group already picked. Settings lists the groups you're in, and the board's
+  Where filter narrows it to one group's members-only asks.
+- **Asking.** With your groups connected, the asking form's Who step offers your groups' boards.
+- **Moderation.** The group takes something out by writing a `com.atproto.label.record` into the
+  space, `!takedown` or `!hide`, on a record or on a member's DID. Only labels the group wrote count.
+- **Agents.** The brief for a members-only ask tells the agent not to quote it, name who asked, or
+  name the group in commits, pull requests or anywhere public.
+
+SimCluster (simcluster.canopy.site) has the first board, and its own site has a Rainshare room that
+reads and writes it with the kit (below).
+
+### The kit, for other sites
+
+`core/kit.js` is what another site needs to work with Rainshare's records: the record builders, the
+brief, the checks on an ask's words, where an ask stands, the space and label helpers, and links to
+an ask, a group's board and asking a group on rainshare.dev. `npm run build:kit` bundles it into
+`kit/rainshare-kit.js`, which is committed so a site can copy it from a checkout without building.
+Run it again after changing anything the kit uses; `test/kit.test.mjs` checks that its version
+matches `KIT_VERSION`, which is worth moving on with any change to the records or the brief.
+
 ### Forges
 
 - **GitHub.** Issue and pull request state comes from GitHub's public API, which gives a browser
@@ -267,6 +307,7 @@ you press a button that says so. The scopes are `FORGE_SCOPES` in `core/ns.js`.
 | `api/` | Vercel functions: the OAuth client metadata, and link previews |
 | `announcer/`, `indexer/`, `droplet/` | @rainshare.dev's daily post and messages, the index of every record, and how they're deployed |
 | `lexicons/` | the record schemas and permission set, and the scripts that publish and check them |
+| `kit/` | the kit for other sites, built from `core/kit.js` |
 | `supabase/` | the ledger of who agreed to the terms, and the index |
 | `scripts/` | the image scripts, `feedback.mjs` and `announce.mjs` |
 | `test/` | `npm test` |
@@ -293,9 +334,9 @@ Re-run the one you need after changing what it draws (`still` is the landing's g
 shown while its scene loads and where a browser can't draw it). On the dev server, `src/plants/sheet.html` and
 `src/logo/sheet.html` show every plant and the logo at every size.
 
-Some features are built but switched off for the alpha, in `core/ns.js`: private asks in a group
-space (`GROUPS`), and `FEATURES` such as who can see an ask and how well an ask suits you. The CLI
-still ranks by fit. To change the "alpha" label, update `STAGE` there and the badge in
+Some features are built but switched off for the alpha, in `FEATURES` in `core/ns.js`, such as who
+can see an ask and how well an ask suits you. The CLI still ranks by fit. Group boards (`GROUPS`,
+below) are switched on. To change the "alpha" label, update `STAGE` there and the badge in
 `index.html`.
 
 ## Deploying
@@ -377,7 +418,12 @@ deploy themselves when `main` changes. See
 - `rainshare.mjs run` end to end with a real agent.
 - Making an account all the way through, and following @rainshare.dev when messages are switched
   on.
-- Reading a real Tangled vouch circle, and private asks in a real group space.
+- Reading a real Tangled vouch circle.
+- Group boards with real accounts: whether servers grant the groups permissions, reading and
+  writing SimCluster's board, canopy.site's answer for the groups you're in
+  (`org.atgrp.internal.getActorGroups`, whose shape is read defensively because it isn't
+  documented), and labels from the group taking something out. The pages were driven on
+  `/example` and in tests, against a pretend host.
 
 ## Similar ideas
 

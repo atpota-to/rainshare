@@ -109,3 +109,19 @@ test('a permission set is the main def, grants nothing outside dev.rainshare, an
   next.defs.main.permissions[0].collection.pop(); next.defs.main.permissions[0].action = ['create'];
   assert.deepEqual(breaking(set(), next), []);
 });
+
+test('a group’s board is a space keyed self, holding Rainshare’s records, and may only gain collections', async () => {
+  const { BOARD, SEED, TAKE, DELIVERY, COMMENT, PROFILE } = await import('../core/ns.js');
+  const { BOARD_COLLECTIONS } = await import('../src/scope.js');
+  const board = copy(files.find(f => f.name === 'board.json').doc);
+  assert.equal(board.id, BOARD);
+  assert.equal(board.defs.main.type, 'space'); assert.equal(board.defs.main.key, 'literal:self');
+  assert.deepEqual(board.defs.main.collections, [SEED, TAKE, DELIVERY, COMMENT, PROFILE]);
+  assert.deepEqual(board.defs.main.collections, BOARD_COLLECTIONS, 'what sign-in asks to write is what the space holds');
+  const more = copy(board); more.defs.main.collections.push('dev.rainshare.vote');
+  assert.deepEqual(breaking(board, more), []);
+  const fewer = copy(board); fewer.defs.main.collections.pop();
+  assert.match(breaking(board, fewer).join('\n'), /dev\.rainshare\.profile is no longer one of its collections/);
+  const rekeyed = copy(board); rekeyed.defs.main.key = 'any';
+  assert.match(breaking(board, rekeyed).join('\n'), /key was "literal:self", now "any"/);
+});

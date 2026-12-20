@@ -17,11 +17,12 @@ import './theme.css';
 import { createRainshare } from '../ui/rainshare.js';
 import { createSource } from '../core/source.js';
 import { createDemoSource } from '../core/demo.js';
-import { BOARD, GROUPS, MODERATOR } from '../core/ns.js';
+import { GROUPS, KNOWN_GROUPS, MODERATOR } from '../core/ns.js';
+import { boardOf, groupsFrom, standingFrom } from '../core/spaces.js';
 import { canModerate, canFollow, canFeedback, canRunBoard, missingFrom, moderatesBoard } from './scope.js';
 import { profiles } from '../core/net.js';
-// The spaces alpha's plumbing (credentials, signed reads, writes into a space) and the group
-// host's methods, for private seeds.
+// A group's Rainshare space (credentials, signed reads, writes into it) and the group host's
+// methods, for private seeds: Atmosphere Groups, on canopy.site.
 import * as atp from './spaces.js';
 import * as oauth from './oauth.js';
 import { openSignIn } from './signin.js';
@@ -58,6 +59,7 @@ let session = null, me = null, ready = false;
 const visitor = !oauth.mightBeSignedIn() && !oauth.isCallback();
 let forges = [];   // the forges this sign-in lets Rainshare post to for you (knotless, tangled): see ./scope.js
 let granted = '';  // everything this sign-in was granted, as a scope: whether @rainshare.dev's can moderate
+let withGroups = false; // whether this sign-in reaches your groups' private boards (you ticked "Your groups": ./scope.js)
 let stale = [];    // what this sign-in is short of, from before Rainshare asked for it (missingFrom in ./scope.js)
 const EXAMPLE = '/example';
 const isExample = p => p === EXAMPLE || p.startsWith(EXAMPLE + '/');
@@ -116,6 +118,14 @@ const host = kind => ({
   canRunBoard: kind === 'real' ? () => canRunBoard(granted) : null,
   refreshSignIn: kind === 'real' ? () => refreshSignIn() : null,
   connectForge: kind === 'real' ? (forge, sub) => { if (session) openSignIn({ person: me || { did: session.did }, to: '/' + (sub || '') + location.search, forges: [...new Set([...forges, forge])], adding: forge }); } : null,
+  // Your groups' private boards (GROUPS in ../core/ns.js) are asked for only when you tick them.
+  // A sign-in without them can add them: signed out, signing in starts with them ticked.
+  groupsOn: () => kind === 'example' ? GROUPS : withGroups,
+  connectGroups: kind === 'real' ? sub => {
+    const to = '/' + (sub || '') + location.search;
+    if (session) openSignIn({ person: me || { did: session.did }, to, forges, groups: true, adding: 'groups' });
+    else openSignIn({ to, groups: true, why: 'Sign in with your groups ticked, and their private boards open for you.' });
+  } : null,
   ...(kind === 'example' ? { exitDemo: session ? 'Back to the real board' : 'Sign in for the real board', onExitDemo: () => navigate(session ? '/board' : '/') } : {})
 });
 let real = null, example = null;
@@ -128,26 +138,37 @@ function app(kind){
   return real;
 }
 
-// Your groups on the group host, and each one's Rainshare space.
+// Your groups on the group host, and each one's Rainshare space (../core/spaces.js). canopy.site
+// lists the groups you're in with a method of its own (the spec has none). If it won't, the groups
+// Rainshare knows by name (KNOWN_GROUPS) are asked whether you're one of their members.
 const groups = {
   async mine(){
-    const r = await atp.callHost(session, 'getActorGroups', { params: { actor: session.did, limit: 100 } });
-    return (r.groups || []).map(g => ({ did: g.did, handle: g.handle, name: g.displayName || g.handle, memberCount: g.memberCount ?? null }));
+    try { return groupsFrom(await atp.callHost(session, 'org.atgrp.internal.getActorGroups', { params: { actor: session.did, limit: 100 } })); }
+    catch (e) {
+      console.warn('rainshare groups: the host didn’t list them, so asking the ones Rainshare knows', e);
+      if (e?.name === 'Denied') throw e;
+      const known = await Promise.all(KNOWN_GROUPS.map(async ([did, handle, name]) => {
+        const v = await groups.view(did).catch(() => null);
+        return v?.member ? { did, handle: v.handle || handle, name: v.name || name, memberCount: v.memberCount } : null;
+      }));
+      return known.filter(Boolean);
+    }
   },
+  // A group as you see it: whether you're a member, and whether you could add Rainshare to it.
+  view: async did => standingFrom(await atp.callHost(session, 'org.atgrp.internal.getGroup', { params: { group: did } }), did),
+  // Each group's Rainshare is always at the same address. Whether it's there shows when it's read,
+  // unless the host's view of the group lists its spaces and it isn't one of them.
   async board(did){
-    const v = await atp.callHost(session, 'getGroup', { params: { group: did } });
-    return { space: (v.spaces || []).find(s => s.type === BOARD)?.uri || null, canAdd: (v.group?.viewer?.actions || []).includes('space.create') };
-  },
-  async add(did){
-    await atp.callHost(session, 'createSpace', { body: { group: did, type: BOARD, skey: 'rainshare', name: 'Rainshare', readableBy: ['member'], credentialScopes: [{ role: 'admin', scopes: ['*'] }] } });
-    return (await groups.board(did)).space;
+    const v = await groups.view(did).catch(() => null);
+    if (v && !v.member) return { space: null, member: false, canAdd: false };
+    return { space: v?.space === null ? null : boardOf(did), member: true, canAdd: !!v?.canAdd };
   }
 };
 function sourceNow(){
   if (!session) return createSource();
   const agent = { did: session.did, fetchHandler: (path, init) => session.fetchHandler(path, init) };
-  // Groups are coming (GROUPS in ../core/ns.js): until then every seed is public.
-  if (!GROUPS) return createSource({ agent });
+  // Without your groups (not ticked at sign-in, or GROUPS off in ../core/ns.js), every seed is public.
+  if (!GROUPS || !withGroups) return createSource({ agent });
   return createSource({
     agent,
     spaces: {
@@ -439,7 +460,7 @@ bellBox.addEventListener('focusout', e => { if (bellOpen && e.relatedTarget && !
 // Opened in another tab, it's seen in this one too.
 addEventListener('storage', e => { if (String(e.key || '').startsWith('rs:notices-seen:')) renderBell(); });
 async function signOut(){
-  const s = session; session = null; me = null; forges = []; granted = ''; stale = [];
+  const s = session; session = null; me = null; forges = []; granted = ''; stale = []; withGroups = false;
   atp.forgetCredentials();
   await oauth.signOut(s);
   renderMe(); await app('real').setSource(sourceNow()); toast('Signed out'); navigate('/');
@@ -488,7 +509,8 @@ async function boot(){
   catch (e) { console.warn('sign-in', e); toast(/denied|cancel/i.test(String(e?.message)) ? 'Sign-in was cancelled' : 'Sign-in didn’t finish. Try again.'); }
   if (r?.redirecting) return;
   if (r?.session) {
-    session = r.session; forges = r.forges || []; granted = r.scope || '';
+    session = r.session; forges = r.forges || []; granted = r.scope || ''; withGroups = !!r.groups;
+    atp.forgetCredentials();
     stale = missingFrom(granted, roleOf(session.did));
     profiles([session.did]).then(m => { me = m.get(session.did); renderMe(); }, () => {});
   }

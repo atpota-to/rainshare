@@ -12,6 +12,8 @@
 //                      nobody's marked it done), then what's done
 //   seed/<did>/<rkey>  a public seed (a handle works in place of the DID)
 //   seed/s/<code>      a private one, in a group's space (its record URI, base64url)
+//   group/<handle>     one group's members-only board (a DID works in place of the handle): what
+//                      its members have asked for, or why it's closed to you and how to open it
 //   new                plant a seed (./post.js)
 //   me                 your profile: your AI plan, what you run, and who you are to helpers,
 //                      with what you've helped with beside it
@@ -30,7 +32,7 @@
 // A host with a landing of its own at its base address (rainshare.dev, host.landing) shows the
 // board under it there, signed in or out. The board's own address is then 'board', and
 // every way back to the board leads there, to the board on its own.
-import { SEED, PROFILE, STAGE, HANDLE, SITE, FEATURES, TAKE_DAYS, TAKE_DAYS_DEFAULT, ROUTES, PLANS, UNPAID, plansIn, typedPlan, HARNESSES, MODELS, RUNS_ON, FORECAST, CIRCUMSTANCES, PRIORITIES, VALUES, NOTIFY, ASK_KINDS, ASKS_FROM, messagesOf, labelOf, modelName, githubLogin } from '../core/ns.js';
+import { SEED, BOARD, PROFILE, STAGE, HANDLE, SITE, FEATURES, TAKE_DAYS, TAKE_DAYS_DEFAULT, ROUTES, PLANS, UNPAID, plansIn, typedPlan, HARNESSES, MODELS, RUNS_ON, FORECAST, CIRCUMSTANCES, PRIORITIES, VALUES, NOTIFY, ASK_KINDS, ASKS_FROM, messagesOf, labelOf, modelName, githubLogin } from '../core/ns.js';
 import { describeSubject, safeHttp, pullState, forkOf, linkedPulls, pullKey, FORGE_NAMES } from '../core/subjects.js';
 import { look, carry, standing, notesOf } from '../core/status.js';
 import { archived, askerLast } from '../core/archive.js';
@@ -49,6 +51,7 @@ import { brief, launchers, pageOf, readHandBack, readBranchBack, claudeWeb, webR
 import { strongRef, HARNESS_NAMES, preferences as prefsRecord } from '../core/records.js';
 import { activeTakes, lapsed, dueOf } from '../core/takes.js';
 import { resolveHandle, knownPerson, parseUri, profiles, pool } from '../core/net.js';
+import { splitSpaceUri } from '../core/spaces.js';
 import { concerns, alarming } from '../core/scan.js';
 import { REASONS, reasonName, isAccount, kindOf as subjectKind } from '../core/moderation.js';
 import { noticesFor } from '../core/notices.js';
@@ -83,6 +86,8 @@ export function createRainshare({ root, base = '/', host }){
     from: 'anyone',      // whose asks the board shows (FROM in ../core/ties.js): anyone, mutuals, people you follow, …
     sort: null,          // how the board is sorted (SORTS in ../core/rank.js), as picked in this browser; null for the usual one
     show: 'all',         // which open asks the board shows: 'all', or 'free' (nobody's on it yet)
+    where: 'all',        // where the board's asks are from: 'all', 'public', or one group's DID (its members-only board)
+    group: null,         // the group whose page this is (group/<who>): { who, loading } until it's found, then ../core/source.js's group()
     known: {},           // by DID: which of the people you follow on Bluesky follow them ('loading' while asked)
     reply: null,         // the comment a reply is being written to: its URI, while the reply form is open
     toTalk: null,        // the ask whose page is being opened scrolled to its comments (from "Comments" on the board)
@@ -356,7 +361,7 @@ export function createRainshare({ root, base = '/', host }){
     S.loading = S.source.board({ force }).then(b => { b?.items?.forEach(recall); S.board = b; S.boardAt = Date.now(); }, e => { S.error = e; console.warn('rainshare board', e); })
       .finally(() => {
         S.loading = null;
-        if ((S.view === 'board' || S.view === 'person' || S.view === 'admin') && (S.error || erred || boardSig(S.board) !== was)) render();
+        if ((S.view === 'board' || S.view === 'group' || S.view === 'person' || S.view === 'admin') && (S.error || erred || boardSig(S.board) !== was)) render();
         // The host hears what's open on the board (null if it couldn't be read): rainshare.dev's
         // landing points down to it with the faces of whoever's asking.
         // (Not what's archived: it doesn't need anyone.)
@@ -701,6 +706,18 @@ export function createRainshare({ root, base = '/', host }){
     'on-it': 'Someone’s said they’re on it, and nothing’s been turned in yet.',
     'turned-in': 'There’s a pull request for it, or for an idea, something someone built.'
   };
+  // Narrowed to where they were asked, if you chose to (or on a group's page, to that group):
+  // everywhere, the public board, or one of your groups' members-only boards.
+  const whereNow = () => S.view === 'group' ? S.group?.did || 'none' : S.where;
+  const atWhere = (k, it) => k === 'all' || (k === 'public' ? !it.space : it.group?.did === k);
+  const narrowWhere = items => whereNow() === 'all' ? items : items.filter(it => atWhere(whereNow(), it));
+  // The groups on the board: the choices besides everywhere and public. (None, and there's no choice to make.)
+  const boardGroups = () => { const m = new Map(); for (const it of S.board?.items || []) if (it.group?.did && !m.has(it.group.did)) m.set(it.group.did, it.group); return [...m.values()]; };
+  const whereChoices = () => [['all', 'Everywhere'], ['public', 'Public'], ...boardGroups().map(g => [g.did, g.name])];
+  const whereRow = items => `<div class="rs-from" role="group" aria-label="Where" data-rs-glide="where">${whereChoices().map(([k, l]) => {
+    const n = items.filter(it => atWhere(k, it)).length;
+    return `<button type="button" data-rs-where="${esc(k)}" aria-pressed="${S.where === k}"${k !== 'all' && k !== 'public' ? ` title="${esc(`Only what ${l}’s members asked for, on its members-only board`)}"` : k === 'public' ? ' title="Only what’s on the public board"' : ''}${n === 0 && S.where !== k ? ' class="rs-from-none"' : ''}>${k !== 'all' && k !== 'public' ? ico('lock') : ''}${esc(l)}<span class="rs-from-n">${n}</span></button>`;
+  }).join('')}</div>`;
   const standsAs = it => { const k = progressOf(it, viewer()).key; return k === 'open' ? 'free' : k; };
   const shows = (k, it) => k === 'all' || standsAs(it) === k;
   const narrowShow = items => items.filter(it => shows(S.show, it));
@@ -734,9 +751,12 @@ export function createRainshare({ root, base = '/', host }){
   // folds out what narrows it (who asked, and whether anyone's on it). Whatever is narrowing it
   // shows beside that button while it's folded away, each a press from undone. (One folds away
   // when the other folds out.)
-  function tools(all, byFrom){
+  function tools(all, byFrom, everywhere = all){
     const fromLabel = (FROM.find(([k]) => k === S.from) || [])[1], showLabel = (SHOW.find(([k]) => k === S.show) || SHOW[0])[1];
+    // (On a group's page it's that group's board already, so there's no "Where" to choose.)
+    const wheres = S.view !== 'group' && boardGroups().length, whereLabel = (whereChoices().find(([k]) => k === S.where) || [])[1];
     const on = [
+      wheres && S.where !== 'all' && whereLabel ? `<button type="button" data-rs-where="all" aria-label="${esc(`Stop showing only ${S.where === 'public' ? 'the public board' : whereLabel}`)}">${esc(whereLabel)}${ico('close')}</button>` : '',
       signedIn() && S.from !== 'anyone' && fromLabel ? `<button type="button" data-rs-from="anyone" aria-label="${esc(`Stop showing only ${fromLabel.toLowerCase()}`)}">${esc(fromLabel)}${ico('close')}</button>` : '',
       S.show !== 'all' ? `<button type="button" data-rs-show="all" aria-label="${esc(`Stop showing only ${showLabel.toLowerCase()}`)}">${esc(showLabel)}${ico('close')}</button>` : ''
     ].filter(Boolean);
@@ -753,6 +773,7 @@ export function createRainshare({ root, base = '/', host }){
         <p class="rs-sort-why">${esc(cur[2])}</p>
       </div>` : ''}
       ${open ? `<div class="rs-filters" id="rsFilters" data-rs-flip="filters" data-rs-flip-in="open">
+        ${wheres ? `<div class="rs-filter-row"><span class="rs-from-l">Where</span>${whereRow(everywhere)}</div>` : ''}
         ${signedIn() ? `<div class="rs-filter-row"><span class="rs-from-l">Who asked</span>${fromRow(all)}</div>` : ''}
         <div class="rs-filter-row"><span class="rs-from-l">Show</span>${showRow(byFrom)}</div>
       </div>` : ''}`;
@@ -1178,7 +1199,7 @@ export function createRainshare({ root, base = '/', host }){
   // how it went and none to direct an agent at it. (Narrowed to who asked, as the rest is, but not
   // to where it stands: it's all done.)
   const DONE_FEW = 6;
-  const doneOnBoard = () => S.board ? narrowFrom(grown(S.board.items.filter(it => !it.hidden))) : [];
+  const doneOnBoard = () => S.board ? narrowFrom(narrowWhere(grown(S.board.items.filter(it => !it.hidden)))) : [];
   // Between the two, asks that are open but probably finished: a pull request for each was
   // merged, or its issue was closed, and nobody's marked it done. Only whoever asked can, so here
   // they wait, out of the way of what still needs an agent. (Narrowed to who asked, as Done is.)
@@ -1216,9 +1237,11 @@ export function createRainshare({ root, base = '/', host }){
         ${all.length > DONE_FEW ? `<button class="rs-link rs-board-done-more" type="button" data-rs-act="done-more" aria-expanded="${!!S.open.done}">${S.open.done ? 'Show fewer' : `Show ${more} more`}</button>` : ''}
       </section>`;
   }
-  function renderBoard(){
+  function renderBoard({ head, empty: emptyText } = {}){
     lookBoard();
-    const ord = S.board ? boardOrdered() : { items: [], fresh: 0 }, open = ord.items;
+    const ord = S.board ? boardOrdered() : { items: [], fresh: 0 }, open = narrowWhere(ord.items);
+    // (Everything open, before it's narrowed to where it was asked: for the "Where" choices' counts.)
+    const everywhere = ord.items.filter(it => !shelved(it) && !stand(it).settled);
     // (What's archived, and what's probably done, have sections of their own, so they aren't
     // counted or shown with what's open.)
     const archivedAll = open.filter(shelved), shelf = narrowFrom(archivedAll);
@@ -1230,14 +1253,14 @@ export function createRainshare({ root, base = '/', host }){
     markBoardSeen(open);
     // What's new is at the top (unless it's sorted by what's waiting longest), over a dashed
     // rule, with what was here when you last looked under it.
-    const fresh = new Set(open.slice(0, ord.fresh).map(it => it.uri)), freshN = items.filter(it => fresh.has(it.uri)).length;
+    const fresh = new Set(ord.items.slice(0, ord.fresh).map(it => it.uri)), freshN = items.filter(it => fresh.has(it.uri)).length;
     const seenRule = '<li class="rs-seen-li"><div class="rs-spare-rule" role="separator"><span>Here when you last looked</span></div></li>';
     const cards = items.map((it, i) => (i === freshN && freshN ? seenRule : '') + card(it, { fresh: isNew(it) })).join('');
     if (S.shown.length && !S.shown.some(i => i.uri === S.pick)) { S.pick = S.shown[0].uri; S.sheet = false; }
     const sel = S.shown.find(i => i.uri === S.pick), spare = allTaken(all);
     const fc = forecastOf(S.mine?.merged);
-    const empty = signedIn() ? `${doneAll.length ? 'Nothing’s open right now.' : 'Nothing here yet.'} When someone you follow asks for help, it shows up here.`
-      : doneAll.length ? 'Nothing’s open to everyone right now. Sign in and ask for help.' : 'Nothing’s open to everyone yet. Sign in and ask for help to post the first one.';
+    const empty = emptyText || (signedIn() ? `${doneAll.length ? 'Nothing’s open right now.' : 'Nothing here yet.'} When someone you follow asks for help, it shows up here.`
+      : doneAll.length ? 'Nothing’s open to everyone right now. Sign in and ask for help.' : 'Nothing’s open to everyone yet. Sign in and ask for help to post the first one.');
     const openEmpty = () => (byFrom.length ? showEmpty() : all.length ? fromEmpty() : `<p class="rs-empty">${empty}</p>`) + (spare ? spareCard(false) : '');
     const signedOutLede = `Sign in to see the ones from people you follow too${FEATURES.fit ? ', sorted by how well each suits you' : ''}.`;
     // Beside "Ask for rain", the way to your own page: led by your garden once there's one,
@@ -1247,7 +1270,7 @@ export function createRainshare({ root, base = '/', host }){
       : S.garden.length ? a('profile/' + viewer(), `${plantPic(S.garden[0].picture || S.garden[0].stage, 26, { key: S.garden[0].uri })}Helped with ${S.garden.length}`, 'rs-btn rs-quiet rs-watered-btn')
         : asked ? a('profile/' + viewer(), `${ico('person')}Your asks <span class="rs-from-n">${asked}</span>`, 'rs-btn rs-quiet') : '';
     return `
-      <header class="rs-head">
+      ${head ?? `<header class="rs-head">
         <div class="rs-brand">${host.brand !== 'rainshare' ? `<span class="rs-logo">${ico('drop')}</span>` : ''}<div>${
           host.brand !== 'rainshare' ? `<h1>Rainshare</h1><p>${lit('Got rain to spare? Pick an idea or a project and direct your agent.')}</p>`
             // (Under the landing, which has the page's h1 and says what Rainshare is, it's one of its h2s.)
@@ -1264,8 +1287,8 @@ export function createRainshare({ root, base = '/', host }){
             : host.signIn && host.brand !== 'rainshare' ? `<button class="rs-btn rs-primary" type="button" data-rs-act="signin">Sign in</button>` : ''}
         </div>
       </header>
-      ${boardNote()}
-      ${S.board && all.length ? tools(all, byFrom) : ''}
+      ${boardNote()}`}
+      ${S.board && all.length ? tools(all, byFrom, everywhere) : ''}
       ${S.error ? `<p class="rs-note rs-bad">${plain(S.error)}</p>` : ''}
       ${!S.board ? boardSk({ fit: signedIn() && FEATURES.fit })
         : S.shown.length ? `<div class="rs-split${S.sheet ? ' rs-open' : ''}">
@@ -1284,6 +1307,46 @@ export function createRainshare({ root, base = '/', host }){
         // rainshare.dev has Agents in its own bar, and says where records live in its footer.
         host.brand === 'rainshare' ? '' : `<footer class="rs-foot">${a('agents', `${ico('term')}Direct agents from your terminal`, 'rs-link')}<span class="rs-muted">Every ask is a record in the account of whoever posted it.</span></footer>`}`;
   }
+  /* ---------- one group's members-only board (group/<handle or DID>) ---------- */
+  // Each group's Rainshare is a space of its own that only its members can read (../core/spaces.js).
+  // Its page is the board narrowed to it, under the group's name, with "Ask for help" asking its
+  // members only. Anyone else is told why it's closed to them, and what would open it.
+  async function loadGroup(sub){
+    const who = decode(sub.slice('group/'.length));
+    if (S.group?.who !== who) S.group = { who, loading: true };
+    render();
+    const g = await S.source.group(who).catch(e => { console.warn('rainshare group', e); return null; });
+    if (S.sub !== sub) return;
+    S.group = g ? { who, ...g } : { who, missing: true };
+    render();
+    if (g?.mine?.space) loadBoard();
+  }
+  function renderGroup(){
+    const G = S.group;
+    if (!G || G.loading) { title('A group’s board'); return back() + headSk() + boardSk(); }
+    if (G.missing) { title('Nothing here'); return nothingHere('There’s no group at this address. The link may have been cut short.'); }
+    title(`${G.name} on Rainshare`);
+    const handle = G.handle || G.did, mine = G.mine, board = mine?.space ? S.source.boardOf(G.did) : null;
+    const askHere = signedIn() && mine?.space && board?.status !== 'closed' && board?.status !== 'missing';
+    const head = `<header class="rs-head">
+        <div class="rs-brand"><span class="rs-logo">${ico('lock')}</span><div>
+          <h1>${esc(G.name)}</h1>
+          <p>${lit(`Ideas and projects ${G.name}’s members would like help with. Only its members${G.memberCount ? `, ${G.memberCount === 1 ? '1 person' : `${Number(G.memberCount).toLocaleString('en')} people`},` : ''} can see them, or take them on.`)}</p>
+        </div></div>
+        <div class="rs-head-actions">${askHere ? a('new?group=' + encodeURIComponent(handle), `${ico('plus')}Ask its members`, 'rs-btn rs-primary') : ''}</div>
+      </header>`;
+    const closed = (what, act = '') => `${back()}${head}<div class="rs-empty rs-need"><p>${what}</p>${act ? `<div class="rs-row">${act}</div>` : ''}</div>`;
+    const connect = label => host.connectGroups ? `<button class="rs-btn rs-primary" type="button" data-rs-act="connect-groups">${esc(label)}</button>` : '';
+    if (!signedIn()) return closed(`${esc(G.name)}’s board is for its members. Sign in with your groups, and if you’re one of them, it opens here.`, connect('Sign in with your groups'));
+    if (!S.source.canPrivate) return closed(`Your sign-in doesn’t reach your groups yet, so ${esc(G.name)}’s board stays closed. Connect them, and if you’re one of its members, it opens here.`, connect('Connect your groups'));
+    if (!mine) return closed(`Only ${esc(G.name)}’s members can see its board, and its host doesn’t list you as one of them.`);
+    if (!mine.space || board?.status === 'missing') return closed(mine.canAdd
+      ? `${esc(G.name)} doesn’t have a Rainshare board yet. As one of its admins, you can add one in its console: a space of the type <code>${esc(BOARD)}</code>, with the key <code>self</code>, that members can read and write and that isn’t open to everyone. Once it’s there, it opens here.`
+      : `${esc(G.name)} doesn’t have a Rainshare board yet. One of its admins can add it.`);
+    if (board?.status === 'closed') return closed(esc(board.why));
+    return back() + renderBoard({ head, empty: `Nothing here yet. Ask ${esc(G.name)}’s members for help, and it shows up here for them.` });
+  }
+
   // Picking a card fills the panel beside the list (or the sheet, on a phone) without
   // redrawing the list, so nothing else on the page moves.
   const narrow = () => !!globalThis.matchMedia?.('(max-width: 899px)').matches;
@@ -1425,7 +1488,10 @@ export function createRainshare({ root, base = '/', host }){
     if (S.view === 'seed') render();
     try {
       const fresh = await S.source.seed(uri, { force: !!cached });
-      if (fresh) S.seed = carry(cached, fresh); else if (!cached) S.seedErr = { message: 'It’s gone, or it isn’t one you can see.', who: parseUri(uri)?.repo };
+      // (One in a group's space can't be told apart from one that's gone, unless you're in the group: its page says which group, and how to get in.)
+      const inSpace = splitSpaceUri(uri);
+      if (fresh) S.seed = carry(cached, fresh);
+      else if (!cached) S.seedErr = inSpace ? { message: 'It’s on a group’s members-only board, so only its members can see it. If you’re one of them and it still doesn’t open, it may have been deleted.', group: inSpace.space.split('/')[1] } : { message: 'It’s gone, or it isn’t one you can see.', who: parseUri(uri)?.repo };
     } catch (e) { if (!cached) S.seedErr = e; console.warn('rainshare seed', e); }
     seen(S.seed);
     if (S.seed && S.open.pull) loadPull(S.seed);
@@ -1839,7 +1905,11 @@ export function createRainshare({ root, base = '/', host }){
       <div class="rs-row rs-clamp-row"><button class="rs-btn rs-quiet rs-sm" type="button" data-rs-act="ask-fold" aria-expanded="${open}" aria-controls="rsAskBody">${open ? 'Show less' : 'Show more'}</button><small class="rs-muted">${esc(size)}</small></div>`;
   }
   function renderSeed(){
-    if (S.seedErr) { title('Nothing here'); return nothingHere(plain(S.seedErr), S.seedErr.who ? a('profile/' + S.seedErr.who, 'See who asked', 'rs-btn rs-quiet') : ''); }
+    if (S.seedErr) {
+      title('Nothing here');
+      const g = S.seedErr.group, connect = g && !S.source.canPrivate && host.connectGroups ? `<button class="rs-btn rs-quiet" type="button" data-rs-act="connect-groups">${signedIn() ? 'Connect your groups' : 'Sign in with your groups'}</button>` : '';
+      return nothingHere(plain(S.seedErr), S.seedErr.who ? a('profile/' + S.seedErr.who, 'See who asked', 'rs-btn rs-quiet') : g ? connect + a('group/' + g, 'See the group', 'rs-btn rs-quiet') : '');
+    }
     const it = S.seed;
     if (!it) return newHere() + back() + seedSk();
     const sq = it.value || {}, p = it.author || {}, mine = it.repo === viewer(), taken = myTake(it), d = describeSubject(sq.subject);
@@ -2034,8 +2104,28 @@ export function createRainshare({ root, base = '/', host }){
         <div class="rs-hrow"><h1>Settings</h1>${tip('How Rainshare works for you. They’re saved in your own account, apart from your profile.', 'About your settings')}</div>
         ${sendSettings()}
         ${messageSettings()}
+        ${groupSettings()}
         <p class="rs-muted">What people see about you is on ${a('me', 'your profile', 'rs-link')}.</p>
       </div>`;
+  }
+  // Your groups (Atmosphere Groups) and their members-only boards: which you're in, how each
+  // board stands, and the way to connect them if this sign-in doesn't reach them.
+  function groupSettings(){
+    if (!S.source?.canPrivate) return host.connectGroups ? `<section class="rs-panel"><div class="rs-hrow"><h2>Your groups</h2></div>
+        <p class="rs-muted">A group on the Atmosphere can have a Rainshare board of its own, that only its members can read. Your sign-in doesn’t reach your groups yet. Connect them to see their boards and ask their members for help.</p>
+        <div class="rs-row"><button class="rs-btn rs-quiet" type="button" data-rs-act="connect-groups">Connect your groups</button></div></section>` : '';
+    const gs = S.myGroups, how = g => { const b = S.source.boardOf(g.did); return !g.space || b?.status === 'missing' ? 'No Rainshare board yet' : b?.status === 'closed' ? b.why : 'Its board is open to you'; };
+    return `<section class="rs-panel"><div class="rs-hrow"><h2>Your groups</h2>${tip('Groups whose boards Rainshare can read for you. What you post on one is kept in your own account, and only that group’s members can read it.')}</div>
+        ${gs === undefined || gs === 'loading' ? '<p class="rs-muted">Finding your groups…</p>' : !gs?.length ? '<p class="rs-muted">You’re not in any groups, or your group host didn’t say.</p>'
+          : `<ul class="rs-plain">${gs.map(g => `<li>${a('group/' + encodeURIComponent(g.handle || g.did), esc(g.name), 'rs-link')} <span class="rs-muted">· ${esc(how(g))}</span></li>`).join('')}</ul>`}
+      </section>`;
+  }
+  async function loadMyGroups(){
+    if (!S.source?.canPrivate || (S.myGroups && S.myGroups !== 'loading')) return;
+    S.myGroups = 'loading';
+    const gs = await S.source.groups().catch(() => null);
+    S.myGroups = gs || [];
+    if (S.view === 'settings') render();
   }
   // Your settings for "Direct my agent" (./send.js).
   function sendSettings(){
@@ -2459,12 +2549,18 @@ export function createRainshare({ root, base = '/', host }){
   const poster = createPoster({
     root, a, go, href, agree: () => agreeFirst('ask'), board: BOARD_AT, toast, title, plainText, self, viewer, live: () => livePlants(),
     forges: () => host.forges?.() || [], connectForge: host.connectForge ? forge => host.connectForge(forge, S.sub) : null,
+    connectGroups: host.connectGroups ? () => host.connectGroups(S.sub) : null,
     source: () => S.source,
     render: () => render(),
     onPosted(){ S.board = null; loadBoard(true); }
   });
-  const renderNew = () => signedIn() ? poster.view()
-    : needSignIn('Post an idea or a project you’d like help with, and someone can direct their own agent to do the work. Sign in first: what you post is kept in your own account.');
+  const renderNew = () => {
+    if (signedIn()) return poster.view();
+    // (Come to ask a group's members: signing in starts with your groups ticked.)
+    const group = typeof location !== 'undefined' && new URLSearchParams(location.search).get('group');
+    if (group && host.connectGroups) return `${back()}<div class="rs-empty rs-need"><p>Ask ${esc(group)}’s members for help with an idea or a project, and one of them can direct their own agent to do the work. Sign in with your groups first: only the group’s members will see it.</p><button class="rs-btn rs-primary" type="button" data-rs-act="connect-groups">Sign in with your groups</button></div>`;
+    return needSignIn('Post an idea or a project you’d like help with, and someone can direct their own agent to do the work. Sign in first: what you post is kept in your own account.');
+  };
 
   /* ---------- render ---------- */
   const datalists = `<datalist id="rsModels">${MODELS.map(m => `<option value="${m}">`).join('')}</datalist><datalist id="rsValues">${VALUES.map(m => `<option value="${m}">`).join('')}</datalist>`;
@@ -2504,13 +2600,13 @@ export function createRainshare({ root, base = '/', host }){
     for (const f of fading) { f.el.style.animationDelay = `${f.at - now}ms`; box.appendChild(f.el); }
   }
   // Before it's known who's looking, the address already says which screen is coming.
-  const viewOf = sub => isBoard(sub) ? 'board' : /^seed\//.test(sub) ? 'seed' : /^profile\//.test(sub) ? 'person' : /^feedback\//.test(sub) ? 'fbpost' : sub;
+  const viewOf = sub => isBoard(sub) || /^group\//.test(sub) ? 'board' : /^seed\//.test(sub) ? 'seed' : /^profile\//.test(sub) ? 'person' : /^feedback\//.test(sub) ? 'fbpost' : sub;
   const ahead = sub => ({ board: () => headSk() + boardSk(), seed: () => newHere() + back() + seedSk(), person: () => newHere() + back() + personSk(), feedback: () => headSk() + listSk(4, 'feedback'), fbpost: () => seedSk() })[viewOf(sub)]?.() || '';
   const renderLost = () => { title('Nothing here'); return nothingHere('There’s nothing at this address. The link may have been cut short, or what it led to has been deleted.'); };
   function render(){
     // (Until a screen has been entered with someone to show it to, the address says what to hold its place with.)
     if (!S.source || !S.view) { paint(`<div class="rs">${ahead(S.sub)}</div>`, viewOf(S.sub)); return; }
-    const body = { board: renderBoard, seed: renderSeed, new: renderNew, me: renderMe, settings: renderSettings, person: renderPerson, agents: renderAgents, feedback: renderFeedback, admin: renderAdmin, terms: renderLegal, privacy: renderLegal, guidelines: renderLegal, releases: renderReleases, lost: renderLost }[S.view]?.() || renderBoard();
+    const body = { board: renderBoard, group: renderGroup, seed: renderSeed, new: renderNew, me: renderMe, settings: renderSettings, person: renderPerson, agents: renderAgents, feedback: renderFeedback, admin: renderAdmin, terms: renderLegal, privacy: renderLegal, guidelines: renderLegal, releases: renderReleases, lost: renderLost }[S.view]?.() || renderBoard();
     // Redrawing keeps whichever field had focus, and where its cursor was.
     const focus = document.activeElement && root.contains(document.activeElement) ? document.activeElement : null;
     const keep = focus?.name ? { name: focus.name, pos: focus.selectionStart } : null;
@@ -2552,6 +2648,7 @@ export function createRainshare({ root, base = '/', host }){
     try {
       // Signing in is the host's: it asks who you are and sends you to your server, over this screen.
       if (name === 'signin') { host.signIn?.(S.sub); return; }
+      if (name === 'connect-groups') { host.connectGroups?.(S.sub); return; }
       if (name === 'filters') { const was = snapshot(root); S.open.filters = !S.open.filters; S.open.sort = false; render(); settle(root, was); root.querySelector('[data-rs-act="filters"]')?.focus(); return; }
       if (name === 'sorts') { const was = snapshot(root); S.open.sort = !S.open.sort; S.open.filters = false; render(); settle(root, was); root.querySelector('[data-rs-act="sorts"]')?.focus(); return; }
       // (Showing more, you stay where you were; showing fewer, the button comes up with the end of the list, and you with it.)
@@ -2751,6 +2848,7 @@ export function createRainshare({ root, base = '/', host }){
     const refocus = sel => (root.querySelector(sel) || root.querySelector('[data-rs-act="filters"]'))?.focus();
     // (Drawn again, the list shows what moved: ./motion.js.)
     const narrowed = change => { const was = snapshot(root); change(); S.sheet = false; render(); settle(root, was); };
+    const wh = t.closest('[data-rs-where]'); if (wh) { narrowed(() => { S.where = wh.dataset.rsWhere; }); refocus(`.rs-filters [data-rs-where="${CSS.escape(S.where)}"]`); return; }
     const fr = t.closest('[data-rs-from]'); if (fr) { narrowed(() => { S.from = fr.dataset.rsFrom; }); refocus(`.rs-filters [data-rs-from="${S.from}"]`); return; }
     // (Picking a sort folds the choices away again, and the focus goes back to the button.)
     const so = t.closest('[data-rs-sort]'); if (so) { narrowed(() => { S.sort = so.dataset.rsSort; try { localStorage.setItem(SORT_KEY, S.sort); } catch (_) {} S.open.sort = false; }); refocus('[data-rs-act="sorts"]'); return; }
@@ -2909,14 +3007,21 @@ export function createRainshare({ root, base = '/', host }){
       S.view = 'lost'; render(); return;
     }
     if (isBoard(sub)) { S.view = 'board'; render(); loadBoard(); loadCircle(); }
-    else if (sub === 'new') { S.view = 'new'; if (signedIn()) poster.enter(); else title('Ask for help'); render(); }
+    else if (/^group\//.test(sub)) { S.view = 'group'; loadGroup(sub); loadCircle(); }
+    else if (sub === 'new') {
+      S.view = 'new';
+      // (/new?group=<handle or DID>: asking one of your groups' members, from its page or its own site.)
+      const group = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('group') : null;
+      if (signedIn()) poster.enter({ group: group && /^[A-Za-z0-9.:_-]{3,253}$/.test(group) ? group : null }); else title('Ask for help');
+      render();
+    }
     else if (sub === 'me') {
       S.view = 'me'; title('Your profile'); loadBuds(); render();
       if (signedIn() && !S.mine) { await loadMine(); render(); }
       if (signedIn() && S.form && S.form.groups === null) { const g = await S.source.groups().catch(() => []); if (S.form) { S.form.groups = g; rerender(); } }
     }
     else if (sub === 'settings') {
-      S.view = 'settings'; title('Settings'); loadFollows(); render();
+      S.view = 'settings'; title('Settings'); loadFollows(); loadMyGroups(); render();
       if (signedIn() && !S.mine) { await loadMine(); render(); }
     }
     else if (sub === 'agents') { S.view = 'agents'; render(); }
@@ -2949,7 +3054,7 @@ export function createRainshare({ root, base = '/', host }){
     show,
     /** Hand in a (new) data source: on sign-in, sign-out, or switching to the example circle. */
     async setSource(source){
-      Object.assign(S, { source, board: null, talk: null, mine: null, follows: undefined, garden: null, buds: null, grew: null, fresh: null, unlinked: null, seed: null, form: null, drafts: {}, pick: null, sheet: false, pull: null, circle: undefined, vouching: null, accepting: null, reply: null, from: 'anyone', sort: savedSort(), show: 'all', known: {}, admin: null, found: null, modding: null });
+      Object.assign(S, { source, board: null, talk: null, mine: null, follows: undefined, garden: null, buds: null, grew: null, fresh: null, unlinked: null, seed: null, form: null, drafts: {}, pick: null, sheet: false, pull: null, circle: undefined, vouching: null, accepting: null, reply: null, from: 'anyone', sort: savedSort(), show: 'all', where: 'all', group: null, myGroups: undefined, known: {}, admin: null, found: null, modding: null });
       poster.reset(); fb.reset();
       talkAt = 0;
       render();

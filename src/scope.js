@@ -2,24 +2,37 @@
 // (plain data) behind it, because the Vercel function behind /oauth-client-metadata.json imports it too
 // (api/oauth-client-metadata.js): a hosted client whose document declares less than the app
 // asks for fails every sign-in, so both come from here.
-import { GROUPS, FORGE_SCOPES, COLLECTIONS, MODERATION, MODERATOR, HANDLE, FOLLOW_SCOPE, USERINPUT_SETS, USERINPUT_BASIC, USERINPUT_FULL, BOARD_MODERATORS } from '../core/ns.js';
+import { GROUPS, GROUP_HOST, BOARD, FORGE_SCOPES, COLLECTIONS, SEED, TAKE, DELIVERY, COMMENT, PROFILE, MODERATION, MODERATOR, HANDLE, FOLLOW_SCOPE, USERINPUT_SETS, USERINPUT_BASIC, USERINPUT_FULL, BOARD_MODERATORS } from '../core/ns.js';
 
 const env = import.meta.env || {};
-
-// The group host, for private seeds in groups: an Open Social host.
-export const HOST = env.VITE_GROUP_HOST || 'https://opensocial.fyi';
-export const HOST_DID = env.VITE_GROUP_HOST_DID || 'did:web:opensocial.fyi';
-export const AUD = HOST_DID + '#opensocial';
-export const NS = 'fyi.opensocial';
 export const PLC = env.VITE_PLC_URL || 'https://plc.directory';
 
-// Every Rainshare record type: profiles, seeds, takes, deliveries and comments.
+// Every Rainshare record type: profiles, seeds, takes, deliveries, comments and settings.
 export const RAINSHARE = COLLECTIONS;
-// The host methods Rainshare calls: your groups, a group's spaces, and adding Rainshare to one.
-export const METHODS = ['getActorGroups', 'getGroup', 'createSpace'];
 
-const A = encodeURIComponent(AUD);
-const rpc = m => `rpc:${NS}.${m}?aud=${A}`;
+// Your groups (GROUPS in ../core/ns.js): Atmosphere Groups, on the group host in GROUP_HOST. What
+// signing in asks for them is narrow, and only asked when you tick "Your groups" (./signin.js):
+//   - two of the host's own methods, at that host only: the groups you're in, and a group as you
+//     see it (whether you're a member, and whether you could add Rainshare to it)
+//   - a group's Rainshare space, in any group: reading it, and writing your own seeds, takes,
+//     deliveries, comments and group profile into it. Named by its space type and key, with the
+//     collections listed, so your server needn't look Rainshare's lexicons up to say what it is.
+//   - reading the group's labels in that space, which is how it moderates it (../core/spaces.js)
+export const HOST_AUD = GROUP_HOST.did + '#atgrp';
+export const GROUP_METHODS = ['org.atgrp.internal.getActorGroups', 'org.atgrp.internal.getGroup'];
+export const BOARD_COLLECTIONS = [SEED, TAKE, DELIVERY, COMMENT, PROFILE];
+const A = encodeURIComponent(HOST_AUD);
+export const GROUP_SCOPES = [
+  ...GROUP_METHODS.map(m => `rpc:${m}?aud=${A}`),
+  `space:${BOARD}?authority=*&skey=self&${BOARD_COLLECTIONS.map(c => 'collection=' + c).join('&')}&action=read&action=create&action=update&action=delete`,
+  `space:${BOARD}?authority=*&skey=self&collection=com.atproto.label.record&action=read`
+];
+/**
+ * Whether a granted scope lets this sign-in into your groups' boards: it names Rainshare's space
+ * type (or every space). A server may write a grant its own way, so it's looked for loosely, and
+ * anything short of it shows when a board is read.
+ */
+export const groupsIn = scope => GROUPS && String(scope || '').split(/\s+/).some(t => /^space[:?]/.test(t) && (t.includes(BOARD) || /^space:\*/.test(t)));
 
 // Your own Rainshare records, asked for two ways. Rainshare publishes a permission set that
 // grants them (lexicons/dev/rainshare/authFull.json), and a server that can look it up shows
@@ -37,29 +50,15 @@ export const FEEDBACK_FULL = { set: `include:${USERINPUT_SETS.full}`, named: USE
 // Both kinds of record, one way or the other: the sets together, or the names together.
 const own = (how, { boardModerator = false } = {}) => `${OWN[how]} ${(boardModerator ? FEEDBACK_FULL : FEEDBACK)[how]}`;
 
-// With groups off (GROUPS in ../core/ns.js), sign-in asks for your own Rainshare records (your
-// public seeds, takes, deliveries, comments, profile and settings), your posts and votes on the
-// feedback board, and to follow
-// @rainshare.dev for you when you switch its messages on (FOLLOW_SCOPE: create, never delete).
-// `own` is one of OWN's two. A set can only grant what's under its own name, so the follow is
-// always asked for on its own.
-//
-// Any atproto account: those, and finding your groups.
-const basic = own => ['atproto', own, FOLLOW_SCOPE, ...(GROUPS ? METHODS.map(rpc) : [])].join(' ');
-// An account whose server does spaces: the same, plus reading your groups' spaces and writing
-// your own Rainshare records into them. `space:*` because nobody publishes the space type, and a
-// consent screen looks up every space type a scope names.
-const full = own => !GROUPS ? basic(own) : [
-  'atproto',
-  `include:${NS}.basePermissions?aud=${A}`,
-  `space:*?authority=*&${RAINSHARE.map(c => 'collection=' + c).join('&')}&action=read&action=create&action=update&action=delete`,
-  own,
-  FOLLOW_SCOPE,
-  ...METHODS.map(rpc)
-].join(' ');
+// Sign-in asks for your own Rainshare records (your public seeds, takes, deliveries, comments,
+// profile and settings), your posts and votes on the feedback board, and to follow @rainshare.dev
+// for you when you switch its messages on (FOLLOW_SCOPE: create, never delete). `own` is one of
+// OWN's two. A set can only grant what's under its own name, so the follow is always asked for on
+// its own. With `groups`, your groups' boards too (GROUP_SCOPES).
+const scopeOf = (mine, groups = false) => ['atproto', mine, FOLLOW_SCOPE, ...(GROUPS && groups ? GROUP_SCOPES : [])].join(' ');
 // Both with your records by name: what's asked of a server that can't look the sets up.
-export const BASIC_SCOPE = basic(own('named'));
-export const SCOPE = full(own('named'));
+export const BASIC_SCOPE = scopeOf(own('named'));
+export const SCOPE = scopeOf(own('named'), true);
 
 // Posting to a forge for you (an issue, a comment or a pull request on knotless or Tangled,
 // and a vouch on Tangled) needs more than Rainshare's own records. Sign-in asks for it all up
@@ -76,20 +75,20 @@ export function forgesIn(scope){
 }
 // What a sign-in asks for, widest first. Each step down is what's asked of a server that
 // refused the one before:
-//   everything          private seeds (when groups are on), and posting to the forges
+//   everything          your groups (when you ticked them), and posting to the forges
 //   any server's seeds  and posting to the forges
 //   Rainshare alone     your own records, with the forges left to connect later
-// With groups off the first two are the same. Each is asked first with the permission sets
+// Without groups the first two are the same. Each is asked first with the permission sets
 // (Rainshare's and userinput.app's), and then with your records by name, so a server that can't
-// look the sets up still gets the forges. With groups off that's four steps:
+// look the sets up still gets the forges. Without groups that's four steps:
 //   the sets and the forges, the names and the forges, the sets alone, the names alone
 //
 // @rainshare.dev's own sign-in asks for one thing more at every step: writing moderation records
 // (../core/moderation.js). Nobody else is asked, so nobody else's sign-in page mentions them.
 // The feedback board's moderators (`boardModerator`: @rainshare.dev and @dame.is) are asked for
 // userinput.app's full set in place of its basic one, at every step.
-export const ladder = (forges = FORGES, { moderator = false, boardModerator = false } = {}) => [...new Set([[full, forges], [basic, forges], [basic, []]]
-  .flatMap(([scope, f]) => ['set', 'named'].map(how => withForges(scope(own(how, { boardModerator })), f) + (moderator ? ' ' + MODERATE : ''))))];
+export const ladder = (forges = FORGES, { groups = false, moderator = false, boardModerator = false } = {}) => [...new Set([...(GROUPS && groups ? [[true, forges]] : []), [false, forges], [false, []]]
+  .flatMap(([g, f]) => ['set', 'named'].map(how => withForges(scopeOf(own(how, { boardModerator }), g), f) + (moderator ? ' ' + MODERATE : ''))))];
 
 // Moderating: writing dev.rainshare.moderation records into your own repo. Only the records in
 // MODERATOR's repo count, so this is only asked of that account (`moderates`), by its DID or
@@ -114,7 +113,7 @@ export const canFollow = scope => String(scope || '').split(/\s+/).some(x => {
 
 // Everything the app might ever ask for: every part of every step, the moderators' included. A
 // hosted client's document has to declare it all, whatever a particular sign-in ends up asking for.
-export const DECLARED_SCOPE = [...new Set([...ladder(), ...ladder(FORGES, { moderator: true, boardModerator: true }), ...ladder(FORGES, { boardModerator: true })].flatMap(s => s.split(' ')))].join(' ');
+export const DECLARED_SCOPE = [...new Set([...ladder(FORGES, { groups: true }), ...ladder(FORGES, { groups: true, moderator: true, boardModerator: true }), ...ladder(FORGES, { groups: true, boardModerator: true })].flatMap(s => s.split(' ')))].join(' ');
 
 /* ---------- a sign-in from before ---------- */
 // What a server grants is fixed when you sign in, and refreshing the sign-in keeps it as it was.
