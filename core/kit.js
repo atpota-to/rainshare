@@ -25,7 +25,7 @@ import { getRecordOrNull } from './net.js';
 import { renderMarkdown } from './markdown.js';
 
 /** The kit's version: the date it was last changed in a way a site would notice. */
-export const KIT_VERSION = '2026-12-20';
+export const KIT_VERSION = '2026-12-22';
 
 export { SITE, SEED, TAKE, DELIVERY, COMMENT, PROFILE, PREFERENCES, BOARD, HANDLE, SIZES, TESTS, LEVELS, FAMILIES, STAGES, OWNERS, TAKE_DAYS_DEFAULT, LABEL };
 /** Rainshare's records, as rainshare.dev writes them: each checks and trims what it's given, and throws a plain sentence if something's missing. */

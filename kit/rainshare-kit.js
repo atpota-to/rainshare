@@ -1909,7 +1909,7 @@ var LINK = "target=\"_blank\" rel=\"noopener nofollow ugc\"";
 var emphasis = (t) => t.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/(^|[^*\w])\*([^*\n]+)\*(?=[^*\w]|$)/g, "$1<em>$2</em>").replace(/(^|[^_\w])_([^_\n]+)_(?=[^_\w]|$)/g, "$1<em>$2</em>");
 function inline(s) {
 	const kept = [], keep = (html) => `\u0000${kept.push(html) - 1}\u0000`;
-	let t = esc(String(s).replace(/\u0000/g, "")).replace(/`([^`]+)`/g, (_, c) => keep(`<code>${c}</code>`)).replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, text, href) => keep(`<a href="${href}" ${LINK}>${emphasis(text)}</a>`)).replace(/(^|[\s(])(https?:\/\/(?:(?!&quot;|&#39;|&lt;|&gt;)[^\s<)])*(?:(?!&quot;|&#39;|&lt;|&gt;)[^\s<).,;:!?]))/g, (_, pre, href) => pre + keep(`<a href="${href}" ${LINK}>${href}</a>`));
+	let t = esc(String(s).replace(/\u0000/g, "")).replace(/`([^`]+)`/g, (_, c) => keep(`<code>${c}</code>`)).replace(/\[([^\]]+)\]\((https?:\/\/[^\s)\u0000]+)\)/g, (_, text, href) => keep(`<a href="${href}" ${LINK}>${emphasis(text)}</a>`)).replace(/(^|[\s(])(https?:\/\/(?:(?!&quot;|&#39;|&lt;|&gt;)[^\s<)\u0000])*(?:(?!&quot;|&#39;|&lt;|&gt;)[^\s<).,;:!?\u0000]))/g, (_, pre, href) => pre + keep(`<a href="${href}" ${LINK}>${href}</a>`));
 	t = emphasis(t);
 	for (let i = 0; i < 3 && /\u0000\d+\u0000/.test(t); i++) t = t.replace(/\u0000(\d+)\u0000/g, (_, k) => kept[k] ?? "");
 	return t;
@@ -1980,7 +1980,7 @@ function renderMarkdown(src) {
 }
 // core/kit.js
 /** The kit's version: the date it was last changed in a way a site would notice. */
-var KIT_VERSION = "2026-12-20";
+var KIT_VERSION = "2026-12-22";
 /** Rainshare's records, as rainshare.dev writes them: each checks and trims what it's given, and throws a plain sentence if something's missing. */
 var records = {
 	seed,
