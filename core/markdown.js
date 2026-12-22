@@ -11,13 +11,14 @@ const emphasis = t => t
 function inline(s){
   // Code, links and bare addresses are set aside first, so emphasis can't reach into an
   // address and a link can't end up inside another. NULs in the text are dropped, so nothing
-  // the writer types can pass for one of the placeholders.
+  // the writer types can pass for one of the placeholders. An address ends at a NUL, so it can't
+  // take a placeholder in and have that HTML put back inside its href.
   const kept = [], keep = html => `\u0000${kept.push(html) - 1}\u0000`;
   let t = esc(String(s).replace(/\u0000/g, ''))
     .replace(/`([^`]+)`/g, (_, c) => keep(`<code>${c}</code>`))
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, text, href) => keep(`<a href="${href}" ${LINK}>${emphasis(text)}</a>`))
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)\u0000]+)\)/g, (_, text, href) => keep(`<a href="${href}" ${LINK}>${emphasis(text)}</a>`))
     // A bare address stops before the punctuation that ends a sentence.
-    .replace(/(^|[\s(])(https?:\/\/(?:(?!&quot;|&#39;|&lt;|&gt;)[^\s<)])*(?:(?!&quot;|&#39;|&lt;|&gt;)[^\s<).,;:!?]))/g, (_, pre, href) => pre + keep(`<a href="${href}" ${LINK}>${href}</a>`));
+    .replace(/(^|[\s(])(https?:\/\/(?:(?!&quot;|&#39;|&lt;|&gt;)[^\s<)\u0000])*(?:(?!&quot;|&#39;|&lt;|&gt;)[^\s<).,;:!?\u0000]))/g, (_, pre, href) => pre + keep(`<a href="${href}" ${LINK}>${href}</a>`));
   t = emphasis(t);
   for (let i = 0; i < 3 && /\u0000\d+\u0000/.test(t); i++) t = t.replace(/\u0000(\d+)\u0000/g, (_, k) => kept[k] ?? '');
   return t;

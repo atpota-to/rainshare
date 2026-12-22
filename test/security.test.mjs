@@ -141,6 +141,23 @@ test('Markdown: links stay links, and nothing the writer types turns into markup
   assert.match(renderMarkdown('see https://x.com/a.'), /href="https:\/\/x\.com\/a"[^>]*>https:\/\/x\.com\/a<\/a>\.<\/p>$/, 'a full stop after an address isn’t part of it');
 });
 
+test('Markdown: an address can’t take in a link or code beside it, so nothing gets out of its href', () => {
+  for (const src of [
+    'https://a.example/[x](https://b.example/onfocus=y//)',
+    '(https://a.example/[x](https://b.example/onfocus=y//))',
+    '[x](https://a.example/`onfocus=y`)',
+    'https://a.example/`onfocus=y`',
+    '[`c`](https://a.example/`d`) https://b.example/[x](https://c.example/)`e`'
+  ]) {
+    const out = renderMarkdown(src);
+    // Every tag is one the renderer writes, whole, and no address has markup in it.
+    assert.equal(out.replace(/<a href="https:\/\/[^"<>\s]+" target="_blank" rel="noopener nofollow ugc">|<\/a>|<\/?(?:p|code)>/g, '').match(/[<>"]/), null, out);
+    assert.doesNotMatch(out, /\u0000/);
+  }
+  // The two stay links of their own.
+  assert.deepEqual([...renderMarkdown('https://a.example/[x](https://b.example/y)').matchAll(/href="([^"]*)"/g)].map(m => m[1]), ['https://a.example/', 'https://b.example/y']);
+});
+
 test('a face: only a colour and an https avatar get into the markup', () => {
   const f = face({ did: 'did:plc:x', displayName: 'Ana', color: 'red;background:url(x)"><script>', avatar: 'javascript:alert(1)' });
   assert.doesNotMatch(f, /script|url\(|javascript/);
